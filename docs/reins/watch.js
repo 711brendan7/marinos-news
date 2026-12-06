@@ -1,0 +1,461 @@
+const Watch = (() => {
+const LS_URL   = 'realestate_gas_url';
+const LS_TOKEN = 'realestate_gas_token';
+const LS_SEEN  = 'realestate_seen_max';    // 前回までに見た最新の取得日時
+const LS_SEEN_INIT = 'realestate_seen_init'; // 初期化済みフラグ
+const LS_CACHE = 'realestate_cache';         // 前回取得した一覧。起動直後の即描画に使う
+const LS_LASTRUN = 'realestate_lastrun';     // 最終巡回の日時と結果。起動直後から出すため保存する
+
+let gasUrl = localStorage.getItem(LS_URL)   || '';
+let token  = localStorage.getItem(LS_TOKEN) || '';
+let allProps = [];
+let filterCompany = '';
+let seenThreshold = localStorage.getItem(LS_SEEN) || '';  // これより新しい取得日時がNEW
+let lastDiag = '';
+
+// ── アプリアイコンのバッジ表示（Web Push）───────────────────
+// realestate/scraper.py の .env の VAPID_PUBLIC_KEY と同じ値。秘密鍵は Mac 側にのみ置く。
+const VAPID_PUBLIC_KEY = 'BPfDxGXMXtAtmRLyV2sj71t2yWzPRQm2EiNudWqBheNR4PIACWpIGG4u3k1RsI1i7pox8wTSwQFoBPgF9c9knRk';
+const LS_PUSH_SUB = 'realestate_push_subscribed';
+
+function urlB64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - base64String.length % 4) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const raw = atob(base64);
+  return Uint8Array.from([...raw].map(c => c.charCodeAt(0)));
+}
+// The Watch worker retains its own subscription and scope. serviceWorker.ready
+// on the integrated page would wait for the REINS worker instead.
+async function watchRegistration() {
+  const reg = await navigator.serviceWorker.register('../watch/sw.js');
+  if (reg.active) return reg;
+  const worker = reg.installing || reg.waiting;
+  if (!worker) throw new Error('通知の準備ができていません。');
+  await new Promise((resolve,reject) => {
+    function changed() {
+      if (!['activated','redundant'].includes(worker.state)) return;
+      worker.removeEventListener('statechange',changed);
+      if (worker.state === 'activated') resolve();
+      else reject(new Error('通知の登録に失敗しました。'));
+    }
+    worker.addEventListener('statechange',changed);
+    changed();
+  });
+  return reg;
+}
+async function initPush() {
+  // アプリを開いた＝新着を確認しにきたタイミングなのでバッジは消す（SW側のカウンタも0に戻す）
+  try { if ('clearAppBadge' in navigator) await navigator.clearAppBadge(); } catch (_) {}
+
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return;  // 非対応ブラウザ
+  const btn = document.getElementById('watch-push-btn');
+  if (Notification.permission === 'granted' && localStorage.getItem(LS_PUSH_SUB) === '1') {
+    btn.style.display = 'none';
+    // 購読が切れていないか静かに確認（ユーザー操作なしで再subscribe可能）
+    try {
+      const reg = await watchRegistration();
+      if (reg.active) reg.active.postMessage({ type: 'clearBadge' });
+      const sub = await reg.pushManager.getSubscription();
+      if (!sub) await subscribePush(reg);
+    } catch (_) {}
+  } else if (Notification.permission === 'denied') {
+    btn.style.display = 'none';
+  } else {
+    btn.style.display = 'inline-block';
+  }
+}
+async function subscribePush(reg) {
+  const sub = await reg.pushManager.subscribe({
+    userVisibleOnly: true,
+    applicationServerKey: urlB64ToUint8Array(VAPID_PUBLIC_KEY),
+  });
+  await fetch(gasUrl, {
+    method: 'POST',
+    body: JSON.stringify({ token, action: 'pushSubscribe', endpoint: sub.endpoint, subscription: sub.toJSON() }),
+  });
+  localStorage.setItem(LS_PUSH_SUB, '1');
+  return sub;
+}
+async function enablePush() {
+  const btn = document.getElementById('watch-push-btn');
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') { alert('通知が許可されませんでした。設定アプリから許可できます。'); return; }
+    await subscribePush(await watchRegistration());
+    btn.style.display = 'none';
+    alert('新着通知をオンにしました。以後、新着があるとアプリアイコンに件数バッジが表示されます。');
+  } catch (e) {
+    alert('通知の設定に失敗しました: ' + (e.message || e));
+  }
+}
+
+function init() {
+  if (gasUrl && token) {
+    document.getElementById('watch-setup-view').style.display = 'none';
+    document.getElementById('watch-main-view').style.display  = 'block';
+    showLastRunFromCache();
+    fetchLastRun();
+    loadProps(renderFromCache());  // 前回のデータで即描画してから裏で最新を取る
+    initPush();
+  } else {
+    document.getElementById('watch-setup-view').style.display = 'block';
+    document.getElementById('watch-main-view').style.display  = 'none';
+  }
+}
+function saveConfig() {
+  const url = document.getElementById('watch-cfg-url').value.trim();
+  const tok = document.getElementById('watch-cfg-token').value.trim();
+  if (!url || !tok) { alert('URLとトークンを入力してください'); return; }
+  localStorage.setItem(LS_URL, url); localStorage.setItem(LS_TOKEN, tok);
+  gasUrl = url; token = tok; init();
+}
+
+function showError(msg, detail) {
+  const box = document.getElementById('watch-errbox');
+  box.style.display = 'block';
+  box.innerHTML =
+    `<div>${escapeHtml(msg)}</div>` +
+    (detail ? `<div class="err-detail">${escapeHtml(detail)}</div>` : '') +
+    `<button class="btn-retry" onclick="Watch.reload()">再試行</button>` +
+    `<button class="btn-reset" onclick="Watch.resetConfig()">接続設定をやり直す</button>`;
+}
+function resetConfig() {
+  localStorage.removeItem(LS_URL);
+  localStorage.removeItem(LS_TOKEN);
+  gasUrl = ''; token = '';
+  document.getElementById('watch-errbox').style.display = 'none';
+  init();
+}
+
+// ── 最終巡回日時の表示 ──────────────────────────────────
+// 新着ゼロでも常に画面上部に出す。取得失敗を含む結果は警告色にする。
+function showLastRun(data) {
+  const el = document.getElementById('watch-last-run');
+  if (!data || !data.lastRun) {
+    el.textContent = '🕒 最終巡回 —（未取得）';
+    el.classList.remove('warn');
+    return;
+  }
+  el.textContent = `🕒 最終巡回 ${data.lastRun}` + (data.lastResult ? `（${data.lastResult}）` : '');
+  el.classList.toggle('warn', /[⚠]|失敗/.test(data.lastResult || ''));
+}
+function showLastRunFromCache() {
+  try { showLastRun(JSON.parse(localStorage.getItem(LS_LASTRUN) || 'null')); }
+  catch (_) { showLastRun(null); }
+}
+// GAS は混雑時に 404 や数十秒の遅延を返す。ここで黙って失敗すると
+// キャッシュの古い日時が残り続けるので、一覧取得と同じく引き直す。
+async function fetchLastRun() {
+  const qs = new URLSearchParams({ token, action: 'scrapeStatus' }).toString();
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 25000);
+    try {
+      const res = await fetch(`${gasUrl}?${qs}`,
+        { redirect: 'follow', cache: 'no-store', signal: ctrl.signal });
+      clearTimeout(timer);
+      if (res.ok) {
+        const data = await res.json();
+        if (data && data.lastRun) {
+          showLastRun(data);
+          try {
+            localStorage.setItem(LS_LASTRUN,
+              JSON.stringify({ lastRun: data.lastRun, lastResult: data.lastResult }));
+          } catch (_) { /* 容量超過時は諦める */ }
+          return;
+        }
+        if (data && data.error) { showLastRun(null); return; }  // トークン不一致など
+      }
+    } catch (_) {
+      clearTimeout(timer);
+    }
+    if (attempt < 3) await new Promise(r => setTimeout(r, 2000));
+  }
+  // 3回とも取れなかった。キャッシュの日時を出したままだと最新と区別がつかないので明示する。
+  const el = document.getElementById('watch-last-run');
+  if (el && el.textContent && !el.textContent.includes('更新できず')) {
+    el.textContent += '（更新できず）';
+    el.classList.add('warn');
+  }
+}
+
+// ── 手動巡回トリガー ────────────────────────────────────
+let scrapePollTimer = null;
+
+function setScrapeStatus(msg) {
+  const el = document.getElementById('watch-scrape-status');
+  el.style.display = 'block';
+  el.textContent = msg;
+}
+
+async function requestScrape() {
+  const btn = document.getElementById('watch-scrape-btn');
+  btn.disabled = true;
+  setScrapeStatus('🕐 巡回をリクエスト中…');
+  try {
+    const qs = new URLSearchParams({ token, action: 'requestScrape' }).toString();
+    const res = await fetch(`${gasUrl}?${qs}`, { redirect: 'follow' });
+    const data = await res.json();
+    if (data.error) throw new Error(data.error);
+    setScrapeStatus('🏃 巡回を開始しました。完了までお待ちください（1〜3分）…');
+    pollScrapeStatus(0);
+  } catch (e) {
+    setScrapeStatus('⚠️ 巡回リクエストに失敗しました: ' + (e.message || e));
+    btn.disabled = false;
+  }
+}
+
+async function pollScrapeStatus(tries) {
+  if (scrapePollTimer) clearTimeout(scrapePollTimer);
+  if (tries > 90) {  // 約6分でタイムアウト
+    setScrapeStatus('⏱️ 時間がかかっています。しばらくして「更新」を押してください。');
+    document.getElementById('watch-scrape-btn').disabled = false;
+    return;
+  }
+  try {
+    const qs = new URLSearchParams({ token, action: 'scrapeStatus' }).toString();
+    const res = await fetch(`${gasUrl}?${qs}`, { redirect: 'follow' });
+    const data = await res.json();
+    if (data.status) setScrapeStatus(data.status);
+    // 処理済み（pending=false）なら終了。✅ なら一覧を更新、⚠️（失敗）なら状態を出したまま再押下可に
+    if (!data.pending && /[✅⚠]/.test(data.status || '')) {
+      document.getElementById('watch-scrape-btn').disabled = false;
+      fetchLastRun();
+      if (/✅/.test(data.status)) await loadProps(allProps.length > 0);
+      return;
+    }
+  } catch (_) { /* 一時的なエラーは無視して継続 */ }
+  scrapePollTimer = setTimeout(() => pollScrapeStatus(tries + 1), 4000);
+}
+
+// 物件配列を描画に反映する。起動直後のキャッシュ描画と本体の描画で同じ経路を通す。
+// 戻り値は取得日時の最大値（既読化の判定に使う）。
+function applyProps(props) {
+  allProps = props;
+  seenThreshold = localStorage.getItem(LS_SEEN) || '';
+  buildFilterBar();
+  render();
+  return allProps.reduce((m, p) => p.date > m ? p.date : m, '');
+}
+
+// 前回の一覧で即描画する（GASの応答は数秒〜数十秒かかるため、待たずに中身を出す）。
+// 既読化はここでは行わない＝NEW判定は本体取得時のみ動かす。
+function renderFromCache() {
+  const raw = localStorage.getItem(LS_CACHE);
+  if (!raw) return false;
+  try {
+    const props = JSON.parse(raw);
+    if (!Array.isArray(props) || !props.length) return false;
+    applyProps(props);
+    return true;
+  } catch (_) { return false; }
+}
+
+async function loadProps(keepView) {
+  if (keepView) {
+    document.getElementById('watch-updating').style.display = 'inline';
+  } else {
+    document.getElementById('watch-spinner').style.display = 'block';
+    document.getElementById('watch-list').innerHTML = '';
+  }
+  document.getElementById('watch-errbox').style.display  = 'none';
+
+  // URL 形式の軽いチェック
+  if (!/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec/.test(gasUrl)) {
+    document.getElementById('watch-spinner').style.display = 'none';
+    showError('GAS デプロイ URL の形式が正しくないようです。', '末尾が /exec の「ウェブアプリ URL」を貼り付けてください: ' + gasUrl);
+    return;
+  }
+
+  // GAS の応答は同じ内容でも 2秒〜80秒とばらつき、混雑時は一時的に 404 を返す。
+  // 遅い応答を待ち続けるより引き直した方が速いので、1回あたり25秒で見切って3回試す。
+  let timer = null;
+  try {
+    const qs  = new URLSearchParams({ token, action: 'list' }).toString();
+    let res;
+    for (let attempt = 1; ; attempt++) {
+      const ctrl = new AbortController();
+      timer = setTimeout(() => ctrl.abort(), 25000);
+      try {
+        res = await fetch(`${gasUrl}?${qs}`, { redirect: 'follow', signal: ctrl.signal });
+        clearTimeout(timer);
+        if (res.status !== 404 || attempt >= 3) break;
+      } catch (e) {
+        clearTimeout(timer);
+        if (attempt >= 3) throw e;
+      }
+      await new Promise(r => setTimeout(r, 2000));
+    }
+    lastDiag = `URL: ${gasUrl}\nHTTP: ${res.status} ${res.redirected ? '(redirected→' + res.url.slice(0, 60) + '…)' : ''}`;
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const text = await res.text();
+    lastDiag += `\n応答先頭: ${text.slice(0, 160)}`;
+    let data;
+    try { data = JSON.parse(text); }
+    catch(_) { throw new Error('JSONではない応答: ' + text.slice(0, 120)); }
+    if (data.error) {
+      showError('サーバーがエラーを返しました: ' + data.error,
+        data.error === 'Unauthorized' ? 'SECRET_TOKEN が一致していません。' : '');
+      return;
+    }
+    // URL取り違えの検知：物件用でないエンドポイントを弾く
+    if (!Array.isArray(data.properties)) {
+      const hint = Array.isArray(data.todos)
+        ? 'これは TODO アプリの URL です。物件ウォッチ用の GAS URL（末尾が …Qr1Kkgo/exec）を入力してください。'
+        : '応答に物件データ（properties）がありません。GAS URL が物件ウォッチ用か確認してください。';
+      showError('URL が正しくないようです。', hint);
+      return;
+    }
+    const maxDate = applyProps(data.properties);
+    // 初回のみ: 既存を全て「既読」にして、以降に増えた物件だけNEWにする
+    if (!localStorage.getItem(LS_SEEN_INIT)) {
+      localStorage.setItem(LS_SEEN, maxDate);
+      localStorage.setItem(LS_SEEN_INIT, '1');
+      seenThreshold = maxDate;
+      render();
+    }
+    try { localStorage.setItem(LS_CACHE, JSON.stringify(allProps)); } catch (_) { /* 容量超過時は諦める */ }
+    document.getElementById('watch-updating').style.display = 'none';
+    // 見た分は既読化（次回開くとNEWが消え、新たに増えた物件だけNEWになる）
+    if (maxDate && maxDate > (localStorage.getItem(LS_SEEN) || '')) {
+      localStorage.setItem(LS_SEEN, maxDate);
+    }
+    fetchLastRun();
+  } catch(e) {
+    console.error(e);
+    // キャッシュで中身が出ているときは、更新の失敗で画面を消さない
+    if (keepView) {
+      const u = document.getElementById('watch-updating');
+      u.textContent = '更新できませんでした';
+      setTimeout(() => { u.style.display = 'none'; u.textContent = '更新中…'; }, 4000);
+      return;
+    }
+    if (e.name === 'AbortError') {
+      showError('応答がありません（3回試して届きませんでした）。', 'GAS が混雑している可能性があります。少し待って「更新」を押してください。');
+    } else {
+      showError('読み込みに失敗しました。', String(e && e.message || e));
+    }
+  } finally {
+    clearTimeout(timer);
+    document.getElementById('watch-spinner').style.display = 'none';
+  }
+}
+
+function parseDate(s) {
+  if (!s) return null;
+  const d = new Date(String(s).replace(/\//g, '-').replace(' ', 'T'));
+  return isNaN(d) ? null : d;
+}
+function isFresh(p) {
+  // 前回見たとき以降に追加された物件だけ NEW（取得日時の文字列比較）
+  if (!seenThreshold) return false;
+  return String(p.date || '') > seenThreshold;
+}
+
+function buildFilterBar() {
+  const companies = [...new Set(allProps.map(p => p.company).filter(Boolean))].sort();
+  const changedCount = allProps.filter(p => (p.priceChange || '').trim()).length;
+  const bar = document.getElementById('watch-filter-bar');
+  const btn = (val, label) =>
+    `<button type="button" data-company="${escapeAttr(val)}" aria-pressed="${filterCompany === val}" class="filter-btn ${filterCompany === val ? 'active' : ''}">${escapeHtml(label)}</button>`;
+  let html = btn('', 'すべて');
+  if (changedCount) html += btn('__changed__', `💰価格変更 ${changedCount}`);
+  html += companies.map(c => btn(c, c)).join('');
+  bar.innerHTML = html;
+}
+function setFilter(val) { filterCompany = val; buildFilterBar(); render(); }
+
+function render() {
+  const q = document.getElementById('watch-search').value.trim().toLowerCase();
+  let list = allProps.slice().sort((a,b)=>(parseDate(b.date)?.getTime() || 0) - (parseDate(a.date)?.getTime() || 0));
+  if (filterCompany === '__changed__') list = list.filter(p => (p.priceChange || '').trim());
+  else if (filterCompany) list = list.filter(p => p.company === filterCompany);
+  if (q) list = list.filter(p =>
+    (p.title + p.address + p.company).toLowerCase().includes(q));
+
+  document.getElementById('watch-count').textContent =
+    `${list.length} 件` + (allProps.length !== list.length ? ` / 全${allProps.length}件` : '');
+
+  const el = document.getElementById('watch-list');
+  if (!list.length) {
+    if (allProps.length === 0) {
+      // サーバーから0件：設定・接続の問題の可能性が高い
+      el.innerHTML =
+        '<div class="empty">サーバーから物件を取得できませんでした（0件）。<br>' +
+        '接続設定が正しいか確認してください。' +
+        (lastDiag ? '<pre style="text-align:left;white-space:pre-wrap;word-break:break-all;background:#f2f2f7;color:#636366;font-size:11px;padding:10px;border-radius:8px;margin-top:12px">' + escapeHtml(lastDiag) + '</pre>' : '') +
+        '<div style="margin-top:14px">' +
+        '<button class="btn-retry" style="padding:9px 16px;border:none;border-radius:9px;background:#007aff;color:#fff;font-weight:600;margin-right:8px" onclick="Watch.reload()">更新</button>' +
+        '<button class="btn-reset" style="padding:9px 16px;border:none;border-radius:9px;background:#f2f2f7;color:#636366;font-weight:600" onclick="Watch.resetConfig()">接続設定をやり直す</button>' +
+        '</div></div>';
+    } else {
+      // 読み込めているがフィルタ/検索で0件
+      el.innerHTML = '<div class="empty">該当する物件がありません（絞り込みを解除してください）</div>';
+    }
+    return;
+  }
+  el.innerHTML = list.map(cardHtml).join('');
+}
+
+function cardHtml(p) {
+  const fresh = isFresh(p);
+  const pc = (p.priceChange || '').trim();
+  const down = pc.indexOf('値下げ') >= 0;
+  const meta = [];
+  if (p.address) meta.push(`<div><span class="lbl">所在地</span>${escapeHtml(p.address)}</div>`);
+  if (p.layout)  meta.push(`<div><span class="lbl">面積</span>${escapeHtml(p.layout)}</div>`);
+  return `
+    <div class="card ${fresh ? 'fresh' : ''} ${pc ? 'changed' : ''}">
+      <div class="card-top">
+        <span class="company">${escapeHtml(p.company || '')}</span>
+        ${fresh ? '<span class="badge-new">NEW</span>' : ''}
+        ${pc ? `<span class="badge-price ${down ? 'down' : 'up'}">💰 価格変更</span>` : ''}
+        <span class="date">${escapeHtml(fmtDate(p.date))}</span>
+      </div>
+      <div class="title">${escapeHtml(p.title || '（無題）')}</div>
+      ${p.price ? `<div class="price">${escapeHtml(p.price)}</div>` : ''}
+      ${pc ? `<div class="pricechange ${down ? 'down' : 'up'}">${escapeHtml(pc)}</div>` : ''}
+      ${meta.length ? `<div class="meta">${meta.join('')}</div>` : ''}
+      ${p.address ? `<button type="button" class="compare-link" data-address="${escapeAttr(p.address)}">周辺のREINS物件と比較</button>` : ''}
+      ${/^https?:\/\//i.test(p.url || '') ? `<a class="open-btn" href="${escapeAttr(p.url)}" target="_blank" rel="noopener">物件ページを開く →</a>` : ''}
+    </div>`;
+}
+
+function fmtDate(s) {
+  const d = parseDate(s);
+  if (!d) return s || '';
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${d.getFullYear()}/${mm}/${dd}`;
+}
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function escapeAttr(s) { return escapeHtml(s); }
+
+// ホーム画面アプリは前回のページをそのまま復帰させるため、init() が走らず
+// 一覧が古いまま残る（通知をタップして開いても新着が出ない）。前面に戻るたびに
+// 最新を取り直し、バッジも消す。短時間の切り替えで GAS を叩きすぎないよう 30 秒は空ける。
+let lastResumeLoad = Date.now();
+function refreshOnResume() {
+  if (document.getElementById('source-watch').hidden || document.visibilityState !== 'visible' || !gasUrl || !token) return;
+  if (Date.now() - lastResumeLoad < 30000) return;
+  lastResumeLoad = Date.now();
+  fetchLastRun();
+  loadProps(true);
+  initPush();
+}
+document.addEventListener('visibilitychange', refreshOnResume);
+window.addEventListener('pageshow', (e) => { if (e.persisted) refreshOnResume(); });
+
+document.getElementById('watch-filter-bar').addEventListener('click', event => {
+  const button = event.target.closest('[data-company]');
+  if (button) setFilter(button.dataset.company);
+});
+document.getElementById('watch-list').addEventListener('click', event => {
+  const button = event.target.closest('[data-address]');
+  if (button) compareAddress(button.dataset.address);
+});
+return {init, render, requestScrape, enablePush, saveConfig, resetConfig, refreshOnResume, reload: () => loadProps(allProps.length > 0)};
+})();

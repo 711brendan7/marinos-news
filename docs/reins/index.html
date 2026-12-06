@@ -27,9 +27,9 @@
     .scrape-btn:disabled { opacity: 0.5; }
     .refresh-btn { padding: 6px 12px; white-space: nowrap; flex-shrink: 0; background: #1a73e8; color: #fff; border: none; border-radius: 9px; font-size: 14px; font-weight: 600; cursor: pointer; }
     .refresh-btn:active { opacity: 0.6; }
-    #scrape-status { margin-top: 9px; padding: 9px 12px; background: #f0fff4; border: 1px solid #c3e6cb; border-radius: 9px; font-size: 13px; color: #1a7a3a; }
-    #last-run { margin-top: 8px; padding: 6px 10px; font-size: 12px; color: #48484a; background: #eef2f7; border-radius: 8px; }
-    #last-run.warn { color: #c0392b; background: #fff3f2; border: 1px solid #ffd3ce; font-weight: 600; }
+    :is(#scrape-status,#watch-scrape-status) { margin-top: 9px; padding: 9px 12px; background: #f0fff4; border: 1px solid #c3e6cb; border-radius: 9px; font-size: 13px; color: #1a7a3a; }
+    :is(#last-run,#watch-last-run) { margin-top: 8px; padding: 6px 10px; font-size: 12px; color: #48484a; background: #eef2f7; border-radius: 8px; }
+    :is(#last-run,#watch-last-run).warn { color: #c0392b; background: #fff3f2; border: 1px solid #ffd3ce; font-weight: 600; }
 
     /* タブ（新しい順 / REINS順） */
     .tabs { display: flex; gap: 6px; margin-top: 11px; background: #eef0f4; padding: 3px; border-radius: 11px; }
@@ -75,20 +75,20 @@
     .open-btn:active { opacity: 0.6; }
 
     .empty { text-align: center; color: #aeaeb2; padding: 60px 20px; font-size: 15px; }
-    #spinner { display: none; text-align: center; padding: 40px; color: #8e8e93; }
-    #errbox { margin: 16px 14px; padding: 16px; background: #fff3f2; border: 1px solid #ffd3ce; border-radius: 12px; color: #c0392b; font-size: 14px; line-height: 1.6; }
-    #errbox .err-detail { color: #8e8e93; font-size: 12px; word-break: break-all; margin-top: 6px; }
-    #errbox button { margin-top: 12px; margin-right: 8px; padding: 9px 16px; border: none; border-radius: 9px; font-size: 14px; font-weight: 600; cursor: pointer; }
-    #errbox .btn-retry { background: #1a73e8; color: #fff; }
-    #errbox .btn-reset { background: #f2f2f7; color: #636366; }
+    :is(#spinner,#watch-spinner) { display: none; text-align: center; padding: 40px; color: #8e8e93; }
+    :is(#errbox,#watch-errbox) { margin: 16px 14px; padding: 16px; background: #fff3f2; border: 1px solid #ffd3ce; border-radius: 12px; color: #c0392b; font-size: 14px; line-height: 1.6; }
+    :is(#errbox,#watch-errbox) .err-detail { color: #8e8e93; font-size: 12px; word-break: break-all; margin-top: 6px; }
+    :is(#errbox,#watch-errbox) button { margin-top: 12px; margin-right: 8px; padding: 9px 16px; border: none; border-radius: 9px; font-size: 14px; font-weight: 600; cursor: pointer; }
+    :is(#errbox,#watch-errbox) .btn-retry { background: #1a73e8; color: #fff; }
+    :is(#errbox,#watch-errbox) .btn-reset { background: #f2f2f7; color: #636366; }
 
     #setup-view { display: none; }
-    #setup-form { padding: 24px 20px; }
-    #setup-form p { margin-bottom: 16px; font-size: 14px; color: #636366; line-height: 1.6; }
-    #setup-form label { display: block; font-size: 13px; font-weight: 600; color: #48484a; margin: 14px 0 5px; }
-    #setup-form input { width: 100%; padding: 11px 14px; border: 1px solid #d1d1d6; border-radius: 10px; font-size: 16px; background: #f2f2f7; outline: none; -webkit-appearance: none; }
-    #setup-form input:focus { border-color: #1a73e8; background: #fff; }
-    #setup-form button { width: 100%; margin-top: 22px; padding: 13px; background: #1a73e8; color: #fff; border: none; border-radius: 11px; font-size: 16px; font-weight: 700; cursor: pointer; }
+    :is(#setup-form,#watch-setup-form) { padding: 24px 20px; }
+    :is(#setup-form,#watch-setup-form) p { margin-bottom: 16px; font-size: 14px; color: #636366; line-height: 1.6; }
+    :is(#setup-form,#watch-setup-form) label { display: block; font-size: 13px; font-weight: 600; color: #48484a; margin: 14px 0 5px; }
+    :is(#setup-form,#watch-setup-form) input { width: 100%; padding: 11px 14px; border: 1px solid #d1d1d6; border-radius: 10px; font-size: 16px; background: #f2f2f7; outline: none; -webkit-appearance: none; }
+    :is(#setup-form,#watch-setup-form) input:focus { border-color: #1a73e8; background: #fff; }
+    :is(#setup-form,#watch-setup-form) button { width: 100%; margin-top: 22px; padding: 13px; background: #1a73e8; color: #fff; border: none; border-radius: 11px; font-size: 16px; font-weight: 700; cursor: pointer; }
     .hint { font-size: 12px; color: #8e8e93; margin-top: 6px; line-height: 1.5; }
     :root { --ink:#16383c; --teal:#09655e; --line:#d1dfdc; --muted:#566d70; }
     body { background:#edf3f1; color:var(--ink); }
@@ -98,7 +98,7 @@
     .scrape-btn,.refresh-btn { min-height:40px; padding:8px 13px; font-size:13px; }
     .scrape-btn { background:#b9f0d7; color:#10423c; }
     .refresh-btn { background:#28545a; border:1px solid #67908f; }
-    #last-run { background:transparent; color:#d5e4e2; padding:4px 0; }
+    :is(#last-run,#watch-last-run) { background:transparent; color:#d5e4e2; padding:4px 0; }
     .tabs { width:min(300px,100%); background:#204c51; }
     .tab { color:#dcebe6; min-height:38px; }
     .tab.active { color:var(--ink); }
@@ -154,13 +154,21 @@
     #valuation button { border:0;border-radius:8px;padding:9px 14px;cursor:pointer; }
     #valuation .value-save { background:var(--teal);color:white;font-size:16px; }
   </style>
+  <link rel="stylesheet" href="workspace.css">
 </head>
 <body>
+<div class="workspace-head">
+  <div class="workspace-inner"><h1>REINS仕入れ</h1>
+    <nav aria-label="物件の情報源"><a href="?" data-source="reins">REINS物件</a><a href="?source=watch" data-source="watch">物件ウォッチ</a></nav>
+  </div>
+</div>
+<main id="source-reins">
+
 
 <div id="main-view" style="display:none">
   <header>
     <div class="head-row">
-      <h1>REINS仕入れ</h1>
+      <h2>REINS物件</h2>
 
       <span class="count" id="updating" style="display:none">更新中…</span>
       <button class="scrape-btn" id="scrape-btn" onclick="requestScrape()">今すぐ巡回</button>
@@ -177,7 +185,7 @@
       <input type="search" id="search" aria-label="物件検索（所在地・マンション名・商号・物件番号・販売状況）" placeholder="所在地・マンション名・物件番号で検索" oninput="render()">
     </div>
   </header>
-  <section class="filters" aria-label="物件の絞り込み">
+  <details class="filters filter-drawer" open><summary>検索条件 <span id="filter-description"></span></summary>
     <div class="filter-line"><b>エリア</b><div class="filter-bar" id="area-bar"></div></div>
     <div class="filter-line"><b>種別</b><div class="filter-bar" id="filter-bar"></div></div>
     <div class="filter-line"><b>販売状況</b><div class="filter-bar" id="sale-bar" aria-label="販売状況"></div></div>
@@ -188,7 +196,7 @@
       <button class="filter-btn" data-profit="review" aria-pressed="false">要査定</button>
     </div></div>
     <div id="discount-limit" hidden><label>必要な値引き率 <input aria-label="値引き率の上限" type="number" min="0" max="100" step="any" value="15"> %以内</label></div>
-  </section>
+  </details>
   <div class="results"><h2>物件一覧</h2><span class="count" id="count" aria-live="polite"></span></div>
   <div id="spinner">読み込み中…</div>
   <div id="errbox" style="display:none"></div>
@@ -210,8 +218,50 @@
   </div>
 </div>
 
+</main>
+<main id="source-watch" hidden><div id="watch-main-view" style="display:none">
+  <header>
+    <div class="head-row">
+      <h2>物件ウォッチ</h2>
+      <span class="count" id="watch-updating" style="display:none">更新中…</span>
+      <button class="scrape-btn" id="watch-scrape-btn" onclick="Watch.requestScrape()">今すぐ巡回</button>
+      <button class="refresh-btn" onclick="Watch.reload()">更新</button>
+      <button class="refresh-btn" id="watch-push-btn" onclick="Watch.enablePush()" style="display:none;background:#8e8e93">🔔通知</button>
+    </div>
+    <div id="watch-scrape-status" style="display:none"></div>
+    <div id="watch-last-run"></div>
+    <div class="search-row">
+      <input type="search" id="watch-search" aria-label="物件ウォッチを検索" placeholder="物件名・所在地・掲載会社で検索" oninput="Watch.render()">
+    </div>
+  </header>
+  <section class="filters" aria-label="物件ウォッチの絞り込み"><div class="filter-line"><b>掲載元</b><div class="filter-bar" id="watch-filter-bar"></div></div></section>
+  <div class="results"><h2>掲載物件</h2><span class="count" id="watch-count" aria-live="polite"></span></div>
+  <div id="watch-spinner">読み込み中…</div>
+  <div id="watch-errbox" style="display:none"></div>
+  <div class="list" id="watch-list"></div>
+</div>
+
+<div id="watch-setup-view">
+  <header><h1>物件ウォッチ セットアップ</h1></header>
+  <div id="watch-setup-form">
+    <p>この端末で物件ウォッチに使う接続情報を入力してください。</p>
+    <label for="watch-cfg-url">物件ウォッチの接続URL</label>
+    <input type="url" id="watch-cfg-url" placeholder="https://script.google.com/macros/s/..." autocomplete="off" autocorrect="off" spellcheck="false">
+    <label for="watch-cfg-token">物件ウォッチのトークン</label>
+    <input type="password" id="watch-cfg-token" placeholder="Code.gs に設定したトークン">
+    <button onclick="Watch.saveConfig()">保存して開始</button>
+  </div>
+</div>
+
+</main>
+<dialog id="comparison" aria-labelledby="comparison-title">
+  <div class="value-head"><h2 id="comparison-title">周辺のREINS物件</h2><button type="button" onclick="this.closest('dialog').close()">閉じる</button></div>
+  <p id="comparison-address"></p><div id="comparison-list" aria-live="polite"></div>
+</dialog>
 <dialog id="valuation" aria-labelledby="value-title"><form></form></dialog>
-<script src="appraisal.js?v=2"></script>
+<script src="workspace.js"></script>
+<script src="watch.js"></script>
+<script src="appraisal.js?v=3"></script>
 <script>
 // ── 設定 ───────────────────────────────────────────────
 const LS_URL   = 'reins_gas_url';
@@ -273,8 +323,9 @@ function init() {
     // 前回のデータで即描画してから、裏で最新を取りに行く
     showLastRunFromCache();
     fetchLastRun();
-    loadProps(renderFromCache());
+    const loaded = loadProps(renderFromCache());
     initPush();
+    return loaded;
   } else {
     document.getElementById('setup-view').style.display = 'block';
     document.getElementById('main-view').style.display  = 'none';
@@ -773,6 +824,11 @@ function render() {
   else if (filterType) list = list.filter(p => p.ptype === filterType);
   if (q) list = list.filter(p => (p.address + p.buildingName + p.shogo + p.key + p.station + listingStatus(p)).toLowerCase().includes(q));
 
+  const profitButton = document.querySelector('#profit-bar [aria-pressed="true"]');
+  document.getElementById('filter-description').textContent = [
+    ...areaFilter, showFavsOnly ? 'お気に入り' : filterType, saleFilter,
+    profitButton?.dataset.profit !== 'all' ? profitButton?.textContent : ''
+  ].filter(Boolean).join(' · ');
   buildSaleBar(list);
   if (saleFilter) list = list.filter(p => saleGroup(p) === saleFilter);
   list = list.filter(Appraisal.matches);
@@ -898,7 +954,7 @@ function jsEsc(s) { return String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'")
 // 最新を取り直し、バッジも消す。短時間の切り替えで GAS を叩きすぎないよう 30 秒は空ける。
 let lastResumeLoad = Date.now();
 function refreshOnResume() {
-  if (document.visibilityState !== 'visible' || !gasUrl || !token) return;
+  if (document.getElementById('source-reins').hidden || document.visibilityState !== 'visible' || !gasUrl || !token) return;
   if (Date.now() - lastResumeLoad < 30000) return;
   lastResumeLoad = Date.now();
   fetchLastRun();
@@ -909,7 +965,7 @@ document.addEventListener('visibilitychange', refreshOnResume);
 window.addEventListener('pageshow', (e) => { if (e.persisted) refreshOnResume(); });
 
 Appraisal.init();
-init();
+startWorkspace();
 </script>
 </body>
 </html>

@@ -60,13 +60,18 @@ self.addEventListener('message', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const url = (event.notification.data && event.notification.data.url) || './';
-  event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
-      for (const c of list) { if ('focus' in c) return c.focus(); }
-      if (self.clients.openWindow) return self.clients.openWindow(url);
-    })
-  );
+  const dest = new URL('../reins/', self.registration.scope);
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({type:'window', includeUncontrolled:true});
+    for (const client of windows) {
+      const url = new URL(client.url);
+      if (url.origin === dest.origin && url.pathname === dest.pathname) {
+        client.postMessage({type:'selectPropertySource', source:'reins'});
+        return client.focus();
+      }
+    }
+    return self.clients.openWindow(dest.href);
+  })());
 });
 
 // ブラウザ側で購読が失効/更新された場合。サーバ側の登録簿は古い endpoint のままになるが、

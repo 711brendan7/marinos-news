@@ -256,5 +256,5 @@ const Appraisal = (() => {
       maxDiscount=e.target.value!=='' && e.target.validity.valid?Number(e.target.value):-1;render();
     });
   }
-  return {buildIndex,matches,card,init};
+  return {buildIndex,matches,card,init, openProperty: p => open(p,modes(p)[0])};
 })();

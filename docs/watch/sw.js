@@ -50,13 +50,18 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const url = (event.notification.data && event.notification.data.url) || './';
-  event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
-      for (const c of list) { if ('focus' in c) return c.focus(); }
-      if (self.clients.openWindow) return self.clients.openWindow(url);
-    })
-  );
+  const dest = new URL('../reins/?source=watch', self.registration.scope);
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({type:'window', includeUncontrolled:true});
+    for (const client of windows) {
+      const url = new URL(client.url);
+      if (url.origin === dest.origin && url.pathname === dest.pathname) {
+        client.postMessage({type:'selectPropertySource', source:'watch'});
+        return client.focus();
+      }
+    }
+    return self.clients.openWindow(dest.href);
+  })());
 });
 
 // アプリを開いた側（index.html）から「見た」通知が来たらバッジを0に戻す。
