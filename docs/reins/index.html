@@ -188,7 +188,8 @@ const LS_SEEN  = 'reins_seen_max';       // 前回までに見た最新の取得
 const LS_SEEN_INIT = 'reins_seen_init';
 const LS_PREV  = 'reins_prev';           // 前回表示時の {物件番号: {p:価格, o:掲載順}} スナップショット
 const BUMP_MIN = 5;                       // 掲載順がこの数以上上昇したら「再掲(浮上)」扱い
-const LS_TAB   = 'reins_tab';
+const LS_TAB   = 'reins_sort_preference_v2';
+const LS_OBSERVED = 'reins_first_observed';
 const LS_CSV   = 'reins_csv_cache';      // 前回取得したCSV。起動直後の即描画に使う
 const LS_LASTRUN = 'reins_lastrun';      // 最終巡回の日時と結果。起動直後から出すため保存する
 const LS_FAVS  = 'reins_favs';           // お気に入り物件番号の配列
@@ -473,10 +474,37 @@ function parseCSV(text) {
 // ── データ取得 ─────────────────────────────────────────
 // CSVを描画に反映する。起動直後のキャッシュ描画と、GASから取り直した本体の
 // 描画で同じ経路を通す。戻り値は取得日時の最大値（既読化の判定に使う）。
-function applyCsv(text) {
+// 取得日時を返さない巡回にも対応。前回の一覧から増えた番号だけ端末の初回確認時刻を記録する。
+function applyObservedDates(props, live) {
+  let previous = {};
+  let observed = {};
+  try {
+    previous = JSON.parse(localStorage.getItem(LS_PREV) || '{}') || {};
+    observed = JSON.parse(localStorage.getItem(LS_OBSERVED) || '{}') || {};
+  } catch (_) { return; }
+  const baseline = Object.keys(previous).length > 0;
+  const now = Date.now();
+  let changed = false;
+  for (const p of props) {
+    if (p.ts) continue;
+    if (live && baseline && !previous[p.key] && !observed[p.key]) {
+      observed[p.key] = now;
+      changed = true;
+    }
+    if (Number.isFinite(observed[p.key])) {
+      p.ts = observed[p.key];
+      p.deviceObserved = true;
+    }
+  }
+  if (changed) {
+    try { localStorage.setItem(LS_OBSERVED, JSON.stringify(observed)); } catch (_) {}
+  }
+}
+function applyCsv(text, live = false) {
   const rows = parseCSV(text).filter(r => r.length > 1);
   const header = rows[0].map(h => stripParen(h));
   allProps = rows.slice(1).map(r => rowToProp(header, r)).filter(p => p.key);
+  applyObservedDates(allProps, live);
   computeChangeFlags(allProps);   // 値下げ / 再掲 を前回スナップショットと比較して付与
   seenThreshold = Number(localStorage.getItem(LS_SEEN) || 0);
   buildAreaBar();
@@ -544,7 +572,7 @@ async function loadProps(keepView) {
       showError('物件CSVを取得できませんでした。', 'GAS が HTML を返しています（認証切れ / デプロイ未反映の可能性）。URL が reins 用か確認してください。');
       return;
     }
-    const maxTs = applyCsv(text);
+    const maxTs = applyCsv(text, true);
     // 初回だけ全件を既読扱いにして、以降に増えた物件だけNEWにする
     if (!localStorage.getItem(LS_SEEN_INIT)) {
       localStorage.setItem(LS_SEEN, String(maxTs));
@@ -797,8 +825,8 @@ function cardHtml(p, rank) {
         ${p.ptype ? `<span class="ptype">${escapeHtml(p.ptype)}</span>` : ''}
         ${fresh ? '<span class="badge-new">NEW</span>' : ''}
         ${p.priceDrop ? `<span class="badge-drop">値下げ${p.priceDropAmt > 0 ? ' ▼' + p.priceDropAmt.toLocaleString() + '万' : ''}</span>` : ''}
-        ${p.bumped ? '<span class="badge-bump">再掲</span>' : ''}
-        <span class="date">${escapeHtml(fmtDate(p.ts))}</span>
+        ${p.bumped ? '<span class="badge-bump">掲載順上昇</span>' : ''}
+        <span class="date">${p.deviceObserved ? '端末確認 ' : ''}${escapeHtml(fmtDate(p.ts))}</span>
         <button class="fav-btn ${isFav ? 'on' : ''}" data-key="${escapeAttr(p.key)}" onclick="toggleFav('${jsEsc(p.key)}')" aria-label="お気に入り">${isFav ? '★' : '☆'}</button>
       </div>
       <div class="sale-tag ${saleGroup(p) === '販売中' ? 'available' : ''}">${escapeHtml(listingStatus(p))}</div>
