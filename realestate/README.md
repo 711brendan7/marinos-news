@@ -7,9 +7,9 @@ API課金は使わず、会社別パーサー方式（サイト構造決め打�
 
 1. `scraper.py` — Google スプレッドシートの会社URLリストを読み込み、各社サイトを巡回して
    物件情報を出力シートに追記する
-2. `parsers.py` — 会社別パーサー（対応5社）。各社は「物件詳細ページURLの発見」だけを実装し、
+2. `parsers.py` — 会社別パーサー。売買一覧または物件詳細を読み込み、
    共通の `parse_detail()` で価格/所在地/面積/間取りを抽出する。サイト改装時は該当社の
-   discovery 関数だけ直せばよい
+   抽出処理を確認する
 3. `viewer.py` / `viewer.html` — スプレッドシートの物件データをプロキシ経由でPWAに表示
    （公開URL・GAS URL・トークンは project_realestate_viewer メモリ参照）
 4. `trigger_watch.py` — 制御シートB1を launchd から30秒ごとにポーリングし、手動リクエストが

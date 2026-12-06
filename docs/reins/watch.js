@@ -334,7 +334,8 @@ async function pollScrapeStatus(tries) {
 // 物件配列を描画に反映する。起動直後のキャッシュ描画と本体の描画で同じ経路を通す。
 // 戻り値は取得日時の最大値（既読化の判定に使う）。
 function applyProps(props) {
-  allProps = props;
+  allProps = props.map(p => p.company === 'ドリームプランニング' && /価格変更/.test(p.title) && !p.priceChange
+    ? {...p,priceChange:'掲載元に価格変更の表示あり'} : p);
   seenThreshold = localStorage.getItem(LS_SEEN) || '';
   render();
   return allProps.reduce((m, p) => p.date > m ? p.date : m, '');

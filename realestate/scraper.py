@@ -267,7 +267,7 @@ def get_existing_properties(gc):
             if title or address:
                 result.setdefault(f"{title}__{address}", {"row": i, "price": price})
             continue
-        result[url] = {"row": i, "price": price}
+        result[url] = {"row": i, "price": price, "title": row[2] if len(row)>2 else ""}
     return result
 
 
@@ -325,6 +325,16 @@ def apply_price_changes(gc, changes):
           c["old_price"], c["price"], c.get("url", "")] for c in changes],
         row=2, value_input_option="USER_ENTERED",
     )
+
+
+def update_source_titles(gc, changes):
+    """価格が変わらなくても、掲載元の契約済み・商談中等のタイトル変更を反映する。"""
+    sheet = gc.open_by_key(SPREADSHEET_ID).worksheet(OUTPUT_SHEET)
+    titles = {c["url"]: c["title"] for c in changes}
+    updates = [{"range": f"C{i}", "values": [[titles[url]]]}
+               for i, url in enumerate(sheet.col_values(7), start=1) if url in titles]
+    if updates:
+        sheet.batch_update(updates, value_input_option="RAW")
 
 
 def _price_num(s):
@@ -593,9 +603,14 @@ async def scrape_company_parser(company_name, homepage_url, existing, discover):
         prop["source_url"] = homepage_url
 
         if url not in existing:
+            if company_name == "ドリームプランニング" and parsers.is_closed_title(prop["title"]):
+                continue
             new_props.append(prop)
             existing[url] = {"row": None, "price": prop["price"]}
         else:
+            if company_name == "ドリームプランニング" and existing[url].get("title") != prop["title"]:
+                changed_props.append({**prop, "title_update": True})
+                existing[url]["title"] = prop["title"]
             old = existing[url]["price"]
             new_price = prop["price"]
             # 1/10 未満への急変は誤読（手数料「0.6万円」等を価格と取り違え）とみなして記録しない
@@ -605,7 +620,7 @@ async def scrape_company_parser(company_name, homepage_url, existing, discover):
             if new_price and old and new_price != old:
                 changed_props.append({**prop, "old_price": old, "row": existing[url]["row"]})
                 existing[url]["price"] = new_price  # 同一実行内での二重検知を防ぐ
-    print(f"    ✅ 新規 {len(new_props)} 件 / 💰 価格変更 {len(changed_props)} 件")
+    print(f"    ✅ 新規 {len(new_props)} 件 / 💰 価格変更 {sum(not c.get('title_update') for c in changed_props)} 件")
     return new_props, changed_props
 
 
@@ -705,7 +720,7 @@ async def main():
     existing = get_existing_properties(gc)
     print(f"📊 既存登録物件数: {len(existing)} 件\n")
 
-    all_new_props, all_changed = [], []
+    all_new_props, all_changed, updated_titles = [], [], []
     for company_name, url in companies:
         try:
             new, changed = await scrape_company(company_name, url, existing)
@@ -713,7 +728,9 @@ async def main():
             if len(kept) != len(new):
                 print(f"    🗺  対象エリア外を除外: {len(new) - len(kept)}件")
             all_new_props.extend(kept)
-            all_changed.extend([c for c in changed if in_target_area(c)])
+            for change in changed:
+                if in_target_area(change):
+                    (updated_titles if change.get("title_update") else all_changed).append(change)
         except Exception as e:
             print(f"    ⚠️  {company_name} でエラー（スキップ）: {e}")
         await asyncio.sleep(2)
@@ -733,6 +750,8 @@ async def main():
             send_web_push(len(all_new_props))
     else:
         print("📭 新規物件はありませんでした")
+    if updated_titles:
+        update_source_titles(gc, updated_titles)
     if all_changed:
         apply_price_changes(gc, all_changed)
         print(f"💰 {len(all_changed)} 件の価格変更を検知・更新しました")

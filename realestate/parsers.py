@@ -414,8 +414,176 @@ async def discover_smtrc(homepage_url, fetch):
     return out
 
 
+# 三浦市・横須賀市の地元4社。会社所在地・最寄駅ではなく物件所在地で判定する。
+_LOCAL_ADDRESS = re.compile(r"^(?:神奈川県)?(?:三浦市|横須賀市)")
+_CLOSED = re.compile(r"成約済|契約済|販売終了")
+
+
+def is_closed_title(title):
+    return bool(_CLOSED.search(title))
+
+
+def _text(tag):
+    return tag.get_text(" ", strip=True) if tag else ""
+
+
+def _local_item(url, title, address, price, areas, layout=""):
+    address = re.sub(r"\s+", "", address)
+    if not _LOCAL_ADDRESS.match(address) or not title:
+        return None
+    sizes = [label + size for label, value in areas if (size := norm_area(value))]
+    if layout:
+        sizes.append(layout)
+    return dict(url=url, title=title, address=address, price=norm_price(price),
+                area_layout=" / ".join(sizes))
+
+
+async def _local_pages(url, fetch, next_link):
+    seen = set()
+    while url and url not in seen:
+        seen.add(url)
+        html = await fetch(url)
+        if not html:
+            return
+        soup = BeautifulSoup(html, "html.parser")
+        yield url, soup
+        link = next_link(soup)
+        url = urljoin(url, link["href"]) if link else None
+
+
+def _next_link(soup):
+    return soup.select_one('a[rel~="next"][href]') or soup.find(
+        "a", href=True, string=lambda t: t and t.strip() in ("次へ", "次のページ"))
+
+
+async def discover_iwano(homepage_url, fetch):
+    out, seen = [], set()
+    def next_page(soup):
+        return soup.select_one(".webgene-pagination .selected + li a[href]")
+    async for page, soup in _local_pages(homepage_url, fetch, next_page):
+        for card in soup.select("article.webgene-item"):
+            if not card.find("p", string="売買"):
+                continue
+            link = card.select_one('a[href*="property-detail?"]')
+            if not link:
+                continue
+            match = re.search(r"[?&]wgds=(property-\d+)(?:&|$)", link["href"])
+            if not match or match[1] in seen:
+                continue
+            seen.add(match[1])
+            url = urljoin(page, "/property-detail?wgds=" + match[1])
+            html = await fetch(url)
+            if not html:
+                continue
+            detail = BeautifulSoup(html, "html.parser")
+            fields = {_text(e.find("h3")): _text(e.find("p")) for e in detail.select(".property-block")}
+            title = _text(card.find("h3"))
+            kind = next((_text(p) for p in card.select("p") if _text(p) in ("土地","戸建て","マンション")), "")
+            address = fields.get("所在地") or fields.get("住所") or ""
+            if not address:
+                # 編集記事の見出しでは市と町名が隣の行に分かれることがある。
+                headings = "".join(_text(h) for h in detail.select(".article-body h1, .article-body h2"))
+                address_match = re.search(r"(?:神奈川県)?(?:三浦市|横須賀市)[一-龥ぁ-んァ-ンヶ々ー０-９0-9丁目－-]*", headings)
+                if address_match:
+                    address = re.split(r"借地権|中古|古家|売地|土地面積|売土地|戸建|売家|平屋", address_match[0])[0]
+            if not _LOCAL_ADDRESS.match(address):
+                # 住所は一覧カード本文内の明示された市名・町名だけを使う。
+                m = re.search(r"(?:三浦市|横須賀市)[一-龥ヶ々０-９0-9丁目－-]*", _text(card.find("h3"))+" "+_text(card.select_one("h3 + p")))
+                address = re.split(r"売地|土地|中古|借地|戸建",m[0])[0] if m else ""
+            item = _local_item(url, (kind+" "+title).strip(), address, fields.get("価格",""),
+                               [(k[:2],fields.get(k,"")) for k in ("建物面積","土地面積","専有面積")], fields.get("間取り",""))
+            if item:
+                out.append(item)
+    return out
+
+
+async def discover_sankyo(homepage_url, fetch):
+    out = []
+    async for page, soup in _local_pages(homepage_url, fetch, _next_link):
+        for card in soup.select(".main-item"):
+            link = card.select_one(".bk-title a[href]")
+            if not link:
+                continue
+            fields = {_text(d.find("dt")):_text(d.find("dd")) for d in card.select("dl")}
+            title = _text(card.select_one(".crui_name")) + " " + _text(link)
+            item = _local_item(urljoin(page,link["href"]),title,_text(card.select_one(".ad-kotu .ad")),
+                               fields.get("価格",""), [(k[:2],fields.get(k,"")) for k in ("土地面積","建物面積","専有面積")],
+                               fields.get("間取り",""))
+            if item:
+                out.append(item)
+    return out
+
+
+async def discover_usui(homepage_url, fetch):
+    out = []
+    for category, kind in (("uri-tochi","土地"), ("kodate","戸建"), ("mansion","区分")):
+        start = urljoin(homepage_url, f"/{category}/kanagawa/result/")
+        async for page, soup in _local_pages(start, fetch, _next_link):
+            for card in soup.select(".article-object"):
+                link = card.select_one(".object-name a[href]")
+                addr = card.select_one("td.cell1")
+                if not link or not addr:
+                    continue
+                address = list(addr.stripped_strings)[-1] if addr.get_text(strip=True) else ""
+                price = "".join(_text(e) for e in card.select(".cell3 .price"))
+                col = card.select_one(".cell5" if kind=="区分" else ".cell4")
+                values = list(col.stripped_strings) if col else []
+                area_names = {"土地":["土地"], "戸建":["建物","土地"], "区分":["専有"]}[kind]
+                areas = zip(area_names, values if kind=="土地" else values[1:])
+                item = _local_item(urljoin(page,link["href"]),kind+" "+_text(link),address,price,areas,
+                                   values[0] if kind!="土地" and values else "")
+                if item:
+                    out.append(item)
+    return out
+
+
+async def discover_dream(homepage_url, fetch):
+    html = await fetch(homepage_url)
+    if not html:
+        return []
+    soup = BeautifulSoup(html,"html.parser")
+    out, seen = [], set()
+    for link in soup.select("a[href]"):
+        url = urljoin(homepage_url,link["href"]).split("#")[0]
+        title = _text(link)
+        if not re.search(r"/buy_list/page_\d+\.html$",url) or not title or title=="詳細はこちら" or url in seen:
+            continue
+        # 物件名と詳細リンクが同じURLを指す最小の物件カード内に限定する。
+        for card in link.parents:
+            lines = list(card.stripped_strings)
+            if "所在地" not in lines or "販売価格" not in lines:
+                continue
+            links = {urljoin(homepage_url,a["href"]).split("#")[0] for a in card.select("a[href]")
+                     if re.search(r"page_\d+\.html",a["href"])}
+            if links != {url}:
+                break
+            labels = {"販売価格","所在地","交通","建物面積","敷地面積","専有面積","間取り","詳細はこちら"}
+            fields = {}
+            field = ""
+            for line in lines:
+                if line in labels:
+                    field = line
+                    fields[field] = ""
+                elif field:
+                    fields[field] += line
+            if "中古マンション" in lines and "マンション" not in title:
+                title = "中古マンション " + title
+            item = _local_item(url,title,fields.get("所在地",""),fields.get("販売価格",""),
+                               [(k,fields.get(field,"")) for k,field in (("建物","建物面積"),("土地","敷地面積"),("専有","専有面積"))],
+                               fields.get("間取り",""))
+            if item:
+                out.append(item)
+            seen.add(url)
+            break
+    return out
+
+
 # 会社名 → discovery 関数
 PARSERS = {
+    "いわの不動産": discover_iwano,
+    "ドリームプランニング": discover_dream,
+    "臼井不動産": discover_usui,
+    "三協ハウジング": discover_sankyo,
     "加藤不動産": discover_katou,
     "サイトウ住宅": discover_saito,
     "マルフジ住宅": discover_marufuji,

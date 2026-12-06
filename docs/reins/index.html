@@ -153,6 +153,7 @@
     .value-grid { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:8px 0; }
     #valuation button { border:0;border-radius:8px;padding:9px 14px;cursor:pointer; }
     #valuation .value-save { background:var(--teal);color:white;font-size:16px; }
+    .watch-source-links a { display:inline-block; padding:8px; color:var(--teal); }
   </style>
   <link rel="stylesheet" href="workspace.css?v=2">
 </head>
@@ -243,6 +244,12 @@
     <div class="filter-line"><b>利益300万</b><div class="filter-bar" id="watch-profit-bar" role="group" aria-label="利益300万"></div></div>
     <div class="filter-line"><b>掲載元</b><div class="filter-bar" id="watch-company-bar" role="group" aria-label="掲載元"></div></div>
     <div class="filter-line"><b>注目条件</b><div class="filter-bar" id="watch-flags-bar" role="group" aria-label="注目条件"></div></div>
+    <details class="watch-source-links"><summary>地元4社の公式物件一覧</summary>
+      <a href="https://iwano-re.com/property?s6l0%5B%5D=2&amp;wgsearch=property" target="_blank" rel="noopener">いわの不動産</a>
+      <a href="https://www.dream-planning.co.jp/buy_list/" target="_blank" rel="noopener">ドリームプランニング</a>
+      <a href="https://www.usui-fudosan.jp/sp-sinnchiku-kodate/" target="_blank" rel="noopener">臼井不動産</a>
+      <a href="https://www.sankyo-housing.jp/sale/result" target="_blank" rel="noopener">三協ハウジング</a>
+    </details>
     <label id="watch-limit" hidden>必要な値引き率 <input type="number" min="0" max="100" step="any" value="15" aria-label="物件ウォッチの値引き率の上限"> %以内</label>
   </details>
   <div class="results"><h2>掲載物件</h2><span class="count" id="watch-count" aria-live="polite"></span>
@@ -279,8 +286,8 @@
 </dialog>
 <dialog id="valuation" aria-labelledby="value-title"><form></form></dialog>
 <script src="workspace.js"></script>
-<script src="watch-search.js?v=1"></script>
-<script src="watch.js?v=3"></script>
+<script src="watch-search.js?v=2"></script>
+<script src="watch.js?v=4"></script>
 <script src="appraisal.js?v=4"></script>
 <script>
 // ── 設定 ───────────────────────────────────────────────

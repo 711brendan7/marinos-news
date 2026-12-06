@@ -32,7 +32,10 @@ const WatchListing = (() => {
     const building = Number(layout.match(/(?:建物|延床)(?:面積)?[\s:]*([\d.]+)\s*m2/i)?.[1]) || 0;
     const unit = Number(layout.match(/専有(?:面積)?[\s:]*([\d.]+)\s*m2/i)?.[1]) || 0;
     const singleSize = (layout.match(/m2/gi)||[]).length === 1 ? size : 0;
-    const status = clean(p.tradeStatus || p.saleStatus);
+    const sourceStatus = p.company === 'ドリームプランニング' ?
+      (/契約済|成約済/.test(title) ? '成約' : /販売終了/.test(title) ? '掲載外' :
+       /契約予定|商談中/.test(title) ? '商談中' : '') : '';
+    const status = clean(p.tradeStatus || p.saleStatus || sourceStatus);
     const sale = status ? saleGroup({tradeStatus:status}) : '未確認';
     return {key:'watch:'+p.url, area, ptype, address, sale, buildingName,
       price_man:ptype === '賃貸' ? 0 : priceInMan(p.price),

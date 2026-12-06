@@ -88,7 +88,8 @@ def main():
         mchg = re.search(r"💰 (\d+) 件の価格変更を", out)
         n = mnew.group(1) if mnew else "0"
         c = mchg.group(1) if mchg else "0"
-        msg = f"✅ 完了 新規{n}件"
+        incomplete = "fetch失敗" in out or "でエラー（スキップ）" in out
+        msg = ("⚠️ 一部取得失敗" if incomplete else "✅ 完了") + f" 新規{n}件"
         if c != "0":
             msg += f" / 価格変更{c}件"
         msg += f"（{now}）"
