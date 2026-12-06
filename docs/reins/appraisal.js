@@ -5,7 +5,7 @@ const Appraisal = (() => {
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(storageKey) || '{}') || {}; } catch (_) {}
   const markets = new Map();
-  const estimates = new Map();
+  let estimates = new WeakMap();
   let filter = 'all';
   let maxDiscount = 15;
   let editing = null;
@@ -81,7 +81,7 @@ const Appraisal = (() => {
         }
       }
     }
-    estimates.clear();
+    estimates = new WeakMap();
   }
   function defaults(mode) {
     return {tradeId:'',tradePrice:'',tradeArea:'',tradeLand:'',tradeDate:'',tradeNote:'',resale:'', reference:'', source:'手動査定', sourceDate:'', haircut:10,
@@ -116,10 +116,11 @@ const Appraisal = (() => {
       known,ready,atAsk:profitBase-p.price_man*factor,atCap:profitBase-cap*factor};
   }
   function get(p) {
-    if (!estimates.has(p.key)) estimates.set(p.key, modes(p).map(mode => calculate(p,mode,assumptions(p,mode))));
-    return estimates.get(p.key);
+    if (!estimates.has(p)) estimates.set(p, modes(p).map(mode => calculate(p,mode,assumptions(p,mode))));
+    return estimates.get(p);
   }
-  function matches(p) {
+  function matches(p) { return matchesFilter(p,filter,maxDiscount); }
+  function matchesFilter(p,filter,maxDiscount) {
     if (filter === 'all') return true;
     const results = get(p);
     if (filter === 'review') return !results.some(r => r.ready);
@@ -132,8 +133,12 @@ const Appraisal = (() => {
     return '買取上限 ' + money(r.cap) + ' ／ ' + (r.needed ? '指値 ' + money(r.needed) + '引き（' +
       r.pct.toFixed(1) + '%）' : '売値で目標達成');
   }
-  function card(p) {
-    const items = get(p).map(r => {
+  function card(p, compact = false) {
+    const results = get(p);
+    if (compact && results.every(r => !r.known)) {
+      return '<button class="value-card value-pending" data-value-key="'+escapeAttr(p.key)+'"><strong>利益300万円 · 要査定</strong><span>仕入れ査定を開く ›</span></button>';
+    }
+    const items = results.map(r => {
       const source = !r.known ? '' : r.manual ? '入力査定' : r.sold ? '成約参考' : r.refs[0]?.rank === 1 ? '過去売出参考' : '売出参考';
       return '<div><small>'+modeNames[r.mode]+(source?' · '+source:'')+(r.known && !r.ready?' · 要確認':'')+'</small><strong>'+
         summary(r)+'</strong>'+ (r.known ? '<small>想定再販 '+money(r.resale)+' ／ 売値での税引前利益 '+money(Math.floor(r.atAsk))+'</small>' : '')+'</div>';
@@ -244,7 +249,7 @@ const Appraisal = (() => {
       return true;
     }
     f.addEventListener('submit',e=>{e.preventDefault();if(persist())d.close();});
-    d.addEventListener('close',()=>{editing=null;render();});
+    d.addEventListener('close',()=>{editing=null;render();if(currentSource==="watch")Watch.render();});
     const bar=document.getElementById('profit-bar'),limit=document.getElementById('discount-limit');
     bar.addEventListener('click',e=>{
       const btn=e.target.closest('[data-profit]');if(!btn)return;
@@ -256,5 +261,5 @@ const Appraisal = (() => {
       maxDiscount=e.target.value!=='' && e.target.validity.valid?Number(e.target.value):-1;render();
     });
   }
-  return {buildIndex,matches,card,init, openProperty: p => open(p,modes(p)[0])};
+  return {buildIndex,matches,matchesFilter,card,init, openProperty: p => open(p,modes(p)[0])};
 })();

@@ -26,3 +26,27 @@ main header .head-row h2 { font-size:clamp(17px,4vw,21px);line-height:1.4; }
 .filter-drawer summary { padding:7px 0; min-height:36px; font-weight:650; font-size:14px;cursor:pointer; }
 .filter-drawer[open] summary { margin-bottom:3px; }
 #filter-description { font-size:12px;margin-left:6px;font-weight:500;color:var(--muted);overflow-wrap:anywhere; }
+
+.filter-drawer { background:#fff; border:1px solid var(--line); border-radius:14px; width:min(calc(100% - 24px),960px); margin:12px auto 2px; padding:6px 12px; }
+.filter-drawer summary { min-height:44px; line-height:28px; }
+.filter-drawer[open] summary { border-bottom:1px solid #e3ece8; }
+.condition-description { font-size:12px; font-weight:500; color:var(--muted); overflow-wrap:anywhere; }
+.filter-btn small { font-size:11px; opacity:.86; }
+.results { flex-wrap:wrap; align-items:center; gap:8px; }
+.clear-search,#watch-sort,#watch-more { font:inherit; font-size:13px; color:var(--teal); border:1px solid var(--line); border-radius:9px; background:#fff; padding:7px 10px; min-height:42px; }
+#watch-sort { margin-left:auto; max-width:100%; }
+#watch-limit { margin:8px 0; font-size:14px; }
+#watch-limit input { width:5em; font-size:16px; padding:5px; }
+#watch-more:not([hidden]) { display:block; margin:-24px auto 32px; min-width:12em; }
+#watch-main-view .card-top { flex-wrap:wrap; }
+#watch-main-view .card-top .date { margin-left:auto; }
+main .head-row { align-items:center; flex-wrap:wrap; }
+.filter-line { min-width:0; }
+#watch-setup-form { margin:16px auto; background:white; border-radius:14px; }
+#watch-setup-form a { color:var(--teal); text-underline-offset:3px; }
+#watch-setup-form details { border-top:1px solid var(--line); padding-top:12px; }
+@media(min-width:740px) { .filter-bar { flex-wrap:wrap; } }
+.watch-sale { display:flex; align-items:center; gap:6px; color:var(--muted); font-size:12px; flex-wrap:wrap; margin:2px 0 6px; }
+.watch-sale select { font:inherit; min-height:38px; max-width:100%; padding:4px 8px; background:#f5f9f7; color:var(--ink); border:1px solid var(--line); border-radius:7px; }
+.value-pending { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+.value-pending span { margin:0; }

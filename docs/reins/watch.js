@@ -9,7 +9,7 @@ const LS_LASTRUN = 'realestate_lastrun';     // 最終巡回の日時と結果�
 let gasUrl = localStorage.getItem(LS_URL)   || '';
 let token  = localStorage.getItem(LS_TOKEN) || '';
 let allProps = [];
-let filterCompany = '';
+
 let seenThreshold = localStorage.getItem(LS_SEEN) || '';  // これより新しい取得日時がNEW
 let lastDiag = '';
 
@@ -104,6 +104,7 @@ function closeImport() {
 }
 
 function init() {
+  prepareWatchMarkets();
   const connected = Boolean(gasUrl && token);
   const cached = renderFromCache();
   watchEl('scrape-btn').style.display = connected ? '' : 'none';
@@ -138,6 +139,10 @@ function listingsFromCSV(text) {
     const p = Object.fromEntries(keys.map((key, i) => [key, row[indices[i]] || '']));
     p.date = p.date.replace(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?$/, (_,y,m,d,h,min,sec) =>
       y+'-'+m.padStart(2,'0')+'-'+d.padStart(2,'0')+' '+h.padStart(2,'0')+':'+min+':'+(sec || '00'));
+    for (const [label,field] of [['販売状況','saleStatus'],['取引状況','tradeStatus'],['物件種目','ptype'],['マンション名','buildingName']]) {
+      const index = rows[header].indexOf(label);
+      if (index >= 0 && row[index]) p[field] = row[index];
+    }
     props.push(p);
   }
   if (!props.length) throw new Error('CSVに物件URLのある行がありません。');
@@ -331,7 +336,6 @@ async function pollScrapeStatus(tries) {
 function applyProps(props) {
   allProps = props;
   seenThreshold = localStorage.getItem(LS_SEEN) || '';
-  buildFilterBar();
   render();
   return allProps.reduce((m, p) => p.date > m ? p.date : m, '');
 }
@@ -450,27 +454,116 @@ function isFresh(p) {
   return String(p.date || '') > seenThreshold;
 }
 
-function buildFilterBar() {
-  const companies = [...new Set(allProps.map(p => p.company).filter(Boolean))].sort();
-  const changedCount = allProps.filter(p => (p.priceChange || '').trim()).length;
-  const bar = document.getElementById('watch-filter-bar');
-  const btn = (val, label) =>
-    `<button type="button" data-company="${escapeAttr(val)}" aria-pressed="${filterCompany === val}" class="filter-btn ${filterCompany === val ? 'active' : ''}">${escapeHtml(label)}</button>`;
-  let html = btn('', 'すべて');
-  if (changedCount) html += btn('__changed__', `💰価格変更 ${changedCount}`);
-  html += companies.map(c => btn(c, c)).join('');
-  bar.innerHTML = html;
+const selections = {area:new Set(), type:'', sale:'', profit:'', company:'', flags:new Set()};
+const profitLabels = {ask:'売値で達成',offer:'指値で達成',review:'要査定'};
+const flagLabels = {favorite:'お気に入り',changed:'価格変更'};
+const favoriteKey = 'realestate_favorites_v1';
+let favorites = new Set();
+try { favorites = new Set(JSON.parse(localStorage.getItem(favoriteKey) || '[]')); } catch (_) {}
+const statusKey = 'realestate_verified_status_v1';
+let verified = {};
+try { verified = JSON.parse(localStorage.getItem(statusKey) || '{}') || {}; } catch (_) {}
+const saleOptions = ['販売中','申込みあり','紹介停止','成約','掲載外'];
+const models = new WeakMap();
+function saleFor(m) { return verified[m.key]?.status || m.sale; }
+
+const groupNames = Object.keys(selections);
+const pageSize = 40;
+let visible = pageSize;
+
+function model(p) {
+  if (!models.has(p)) models.set(p, WatchListing.describe(p));
+  return models.get(p);
 }
-function setFilter(val) { filterCompany = val; buildFilterBar(); render(); }
+
+function valuesFor(p, group) {
+  const m = model(p);
+  switch (group) {
+    case 'area': return [m.area];
+    case 'type': return [m.ptype];
+    case 'sale': return [saleFor(m)];
+    case 'company': return [p.company || '掲載元不明'];
+    case 'profit': {
+      if (m.ptype === '賃貸') return [];
+      const input = watchEl('limit').querySelector('input');
+      const limit = input.value !== '' && input.validity.valid ? input.valueAsNumber : -1;
+      return Object.keys(profitLabels).filter(key => Appraisal.matchesFilter(m,key,limit));
+    }
+    case 'flags': return [favorites.has(m.key) && 'favorite', p.priceChange?.trim() && 'changed'].filter(Boolean);
+  }
+}
+
+function drawGroups(counts) {
+  for (const group of groupNames) {
+    const current = selections[group], tally = counts[group];
+    const fixed = group === 'profit' ? Object.keys(profitLabels) : group === 'flags' ? Object.keys(flagLabels) :
+      group === 'sale' ? [...new Set(['販売中','掲載外','未確認', ...tally.keys()])] : [...tally.keys()];
+    const selected = current instanceof Set ? [...current] : [current];
+    const values = [...new Set([...fixed, ...selected])].filter(Boolean);
+    if (['area','type','company'].includes(group)) values.sort((a,b)=>(tally.get(b)||0)-(tally.get(a)||0) || a.localeCompare(b,'ja'));
+    const html = ['', ...values].map(value => {
+      const active = current instanceof Set ? (value ? current.has(value) : !current.size) : current === value;
+      const label = profitLabels[value] || flagLabels[value] || value || 'すべて';
+      return '<button type="button" class="filter-btn'+(active?' active':'')+'" data-group="'+group+'" data-choice="'+
+        escapeAttr(value)+'" aria-pressed="'+active+'">'+escapeHtml(label)+' <small>'+(tally.get(value)||0)+'</small></button>';
+    }).join('');
+    const bar = watchEl(group+'-bar');
+    if (bar.innerHTML !== html) bar.innerHTML = html;
+  }
+}
+
+function clearSearch() {
+  selections.area.clear(); selections.flags.clear();
+  selections.type = selections.company = selections.sale = selections.profit = '';
+  watchEl('limit').querySelector('input').value = '15';
+  watchEl('search').value = '';
+  search();
+}
+function search() { visible = pageSize; render(); }
 
 function render() {
-  const q = document.getElementById('watch-search').value.trim().toLowerCase();
-  let list = allProps.slice().sort((a,b)=>(parseDate(b.date)?.getTime() || 0) - (parseDate(a.date)?.getTime() || 0));
-  if (filterCompany === '__changed__') list = list.filter(p => (p.priceChange || '').trim());
-  else if (filterCompany) list = list.filter(p => p.company === filterCompany);
-  if (q) list = list.filter(p =>
-    (p.title + p.address + p.company).toLowerCase().includes(q));
-
+  const query = WatchListing.clean(watchEl('search').value).toLowerCase();
+  const words = query.split(/\s+/).filter(Boolean);
+  const counts = Object.fromEntries(groupNames.map(group => [group,new Map()]));
+  const list = [];
+  for (const p of allProps) {
+    const m = model(p);
+    if (!words.every(word => (m.terms + saleFor(m)).includes(word))) continue;
+    const values = groupNames.map(group => valuesFor(p,group));
+    const misses = groupNames.filter((group,i) => {
+      const choice = selections[group], row = values[i];
+      if (group === 'area') return choice.size && !row.some(value => choice.has(value));
+      if (group === 'flags') return [...choice].some(value => !row.includes(value));
+      return choice && !row.includes(choice);
+    });
+    if (!misses.length) list.push(p);
+    for (const [i,group] of groupNames.entries()) {
+      if (misses.length && !(misses.length===1 && misses[0]===group)) continue;
+      const tally = counts[group];
+      tally.set('',(tally.get('')||0)+1);
+      for (const key of values[i]) {
+        if (group === 'flags' && [...selections.flags].some(flag => flag !== key && !values[i].includes(flag))) continue;
+        tally.set(key,(tally.get(key)||0)+1);
+      }
+    }
+  }
+  drawGroups(counts);
+  watchEl('limit').hidden = selections.profit !== 'offer';
+  const labels = [...selections.area,selections.type,selections.sale,profitLabels[selections.profit],selections.company,
+    ...[...selections.flags].map(flag=>flagLabels[flag]), query];
+  watchEl('summary').textContent = labels.filter(Boolean).join(' · ');
+  watchEl('clear').hidden = !labels.some(Boolean);
+  const sort = watchEl('sort').value;
+  list.sort((a,b) => {
+    if (sort !== 'new') {
+      const ap = model(a).price_man, bp = model(b).price_man;
+      if (ap && bp && ap !== bp) return sort === 'low' ? ap-bp : bp-ap;
+      if (Boolean(ap) !== Boolean(bp)) return ap ? -1 : 1;
+    }
+    return (parseDate(b.date)?.getTime() || 0) - (parseDate(a.date)?.getTime() || 0);
+  });
+  watchEl('more').hidden = list.length <= visible;
+  watchEl('more').textContent = '次の'+Math.min(pageSize,Math.max(0,list.length-visible))+'件を表示';
   document.getElementById('watch-count').textContent =
     `${list.length} 件` + (allProps.length !== list.length ? ` / 全${allProps.length}件` : '');
 
@@ -492,28 +585,40 @@ function render() {
     }
     return;
   }
-  el.innerHTML = list.map(cardHtml).join('');
+  el.innerHTML = list.slice(0,visible).map(cardHtml).join('');
 }
 
 function cardHtml(p) {
   const fresh = isFresh(p);
+  const m = model(p);
+  const favorite = favorites.has(m.key);
   const pc = (p.priceChange || '').trim();
   const down = pc.indexOf('値下げ') >= 0;
   const meta = [];
   if (p.address) meta.push(`<div><span class="lbl">所在地</span>${escapeHtml(p.address)}</div>`);
   if (p.layout)  meta.push(`<div><span class="lbl">面積</span>${escapeHtml(p.layout)}</div>`);
   return `
-    <div class="card ${fresh ? 'fresh' : ''} ${pc ? 'changed' : ''}">
+    <div data-watch-row="${allProps.indexOf(p)}" class="card ${fresh ? 'fresh' : ''} ${pc ? 'changed' : ''}">
       <div class="card-top">
+        <span class="ptype">${escapeHtml(m.ptype)}</span>
         <span class="company">${escapeHtml(p.company || '')}</span>
         ${fresh ? '<span class="badge-new">NEW</span>' : ''}
         ${pc ? `<span class="badge-price ${down ? 'down' : 'up'}">💰 価格変更</span>` : ''}
         <span class="date">${escapeHtml(fmtDate(p.date))}</span>
+        <button class="fav-btn ${favorite?'on':''}" type="button" data-watch-fav="${escapeAttr(m.key)}" aria-pressed="${favorite}" aria-label="お気に入り">${favorite?'★':'☆'}</button>
       </div>
+      <label class="watch-sale">販売状況
+        <select data-watch-status="${escapeAttr(m.key)}" aria-label="この物件の販売状況">
+          <option value="">元データ · ${escapeHtml(m.sale)}</option>
+          ${saleOptions.map(status => '<option '+(verified[m.key]?.status===status?'selected ':'')+'value="'+status+'">'+status+'</option>').join('')}
+        </select>
+        ${verified[m.key] ? '<small>自分で確認 '+escapeHtml(verified[m.key].date)+'</small>' : ''}
+      </label>
       <div class="title">${escapeHtml(p.title || '（無題）')}</div>
       ${p.price ? `<div class="price">${escapeHtml(p.price)}</div>` : ''}
       ${pc ? `<div class="pricechange ${down ? 'down' : 'up'}">${escapeHtml(pc)}</div>` : ''}
       ${meta.length ? `<div class="meta">${meta.join('')}</div>` : ''}
+      ${m.ptype==='賃貸' ? '' : Appraisal.card(m,true)}
       ${p.address ? `<button type="button" class="compare-link" data-address="${escapeAttr(p.address)}">周辺のREINS物件と比較</button>` : ''}
       ${/^https?:\/\//i.test(p.url || '') ? `<a class="open-btn" href="${escapeAttr(p.url)}" target="_blank" rel="noopener">物件ページを開く →</a>` : ''}
     </div>`;
@@ -547,13 +652,53 @@ function refreshOnResume() {
 document.addEventListener('visibilitychange', refreshOnResume);
 window.addEventListener('pageshow', (e) => { if (e.persisted) refreshOnResume(); });
 
-document.getElementById('watch-filter-bar').addEventListener('click', event => {
-  const button = event.target.closest('[data-company]');
-  if (button) setFilter(button.dataset.company);
+watchEl('filters').addEventListener('click', event => {
+  const button = event.target.closest('[data-group]');
+  if (!button) return;
+  const {group,choice} = button.dataset;
+  const current = selections[group];
+  if (current instanceof Set) {
+    if (!choice) current.clear();
+    else if (current.has(choice)) current.delete(choice);
+    else current.add(choice);
+  } else selections[group] = choice;
+  search();
+  if (group === 'profit' && choice) refreshWatchMarkets();
+  [...watchEl(group+'-bar').children].find(b=>b.dataset.choice===choice)?.focus({preventScroll:true});
+});
+watchEl('clear').addEventListener('click',clearSearch);
+watchEl('sort').addEventListener('change',search);
+watchEl('limit').querySelector('input').addEventListener('input',search);
+watchEl('more').addEventListener('click',()=>{visible+=pageSize;render();});
+watchEl('list').addEventListener('change', event => {
+  const input = event.target.closest('[data-watch-status]');
+  if (!input) return;
+  const key = input.dataset.watchStatus;
+  if (saleOptions.includes(input.value)) verified[key] = {status:input.value,date:new Date().toLocaleDateString('ja-JP')};
+  else delete verified[key];
+  try { localStorage.setItem(statusKey, JSON.stringify(verified)); } catch (_) {}
+  render();
+  [...watchEl('list').querySelectorAll('[data-watch-status]')].find(el=>el.dataset.watchStatus===key)?.focus({preventScroll:true});
 });
 document.getElementById('watch-list').addEventListener('click', event => {
+  const favorite = event.target.closest('[data-watch-fav]');
+  if (favorite) {
+    const key = favorite.dataset.watchFav;
+    if (favorites.has(key)) favorites.delete(key); else favorites.add(key);
+    try { localStorage.setItem(favoriteKey,JSON.stringify([...favorites])); } catch (_) {}
+    render();
+    [...watchEl('list').querySelectorAll('[data-watch-fav]')].find(b=>b.dataset.watchFav===key)?.focus({preventScroll:true});
+    return;
+  }
+  const value = event.target.closest('[data-value-key]');
+  if (value) {
+    const card = value.closest('[data-watch-row]');
+    const p = allProps[Number(card.dataset.watchRow)];
+    if (p) Appraisal.openProperty(model(p));
+    return;
+  }
   const button = event.target.closest('[data-address]');
   if (button) compareAddress(button.dataset.address);
 });
-return {init, render, openImport, closeImport, requestScrape, enablePush, saveConfig, resetConfig, refreshOnResume, reload: () => gasUrl && token ? loadProps(allProps.length > 0) : reloadSheet()};
+return {init, render, search, openImport, closeImport, requestScrape, enablePush, saveConfig, resetConfig, refreshOnResume, reload: () => gasUrl && token ? loadProps(allProps.length > 0) : reloadSheet()};
 })();

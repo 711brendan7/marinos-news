@@ -154,7 +154,7 @@
     #valuation button { border:0;border-radius:8px;padding:9px 14px;cursor:pointer; }
     #valuation .value-save { background:var(--teal);color:white;font-size:16px; }
   </style>
-  <link rel="stylesheet" href="workspace.css">
+  <link rel="stylesheet" href="workspace.css?v=2">
 </head>
 <body>
 <div class="workspace-head">
@@ -197,7 +197,7 @@
     </div></div>
     <div id="discount-limit" hidden><label>必要な値引き率 <input aria-label="値引き率の上限" type="number" min="0" max="100" step="any" value="15"> %以内</label></div>
   </details>
-  <div class="results"><h2>物件一覧</h2><span class="count" id="count" aria-live="polite"></span></div>
+  <div class="results"><h2>物件一覧</h2><span class="count" id="count" aria-live="polite"></span><button class="clear-search" id="reins-clear" onclick="clearReinsSearch()" hidden>条件を解除</button></div>
   <div id="spinner">読み込み中…</div>
   <div id="errbox" style="display:none"></div>
   <div class="list" id="list"></div>
@@ -232,14 +232,26 @@
     <div id="watch-scrape-status" style="display:none"></div>
     <div id="watch-last-run"></div>
     <div class="search-row">
-      <input type="search" id="watch-search" aria-label="物件ウォッチを検索" placeholder="物件名・所在地・掲載会社で検索" oninput="Watch.render()">
+      <input type="search" id="watch-search" aria-label="物件ウォッチを検索" placeholder="物件名・所在地・掲載会社で検索" oninput="Watch.search()">
     </div>
   </header>
-  <section class="filters" aria-label="物件ウォッチの絞り込み"><div class="filter-line"><b>掲載元</b><div class="filter-bar" id="watch-filter-bar"></div></div></section>
-  <div class="results"><h2>掲載物件</h2><span class="count" id="watch-count" aria-live="polite"></span></div>
+  <details class="filters filter-drawer" id="watch-filters" open>
+    <summary>検索条件 <span class="condition-description" id="watch-summary"></span></summary>
+    <div class="filter-line"><b>エリア</b><div class="filter-bar" id="watch-area-bar" role="group" aria-label="エリア"></div></div>
+    <div class="filter-line"><b>種別</b><div class="filter-bar" id="watch-type-bar" role="group" aria-label="種別"></div></div>
+    <div class="filter-line"><b>販売状況</b><div class="filter-bar" id="watch-sale-bar" role="group" aria-label="販売状況"></div></div>
+    <div class="filter-line"><b>利益300万</b><div class="filter-bar" id="watch-profit-bar" role="group" aria-label="利益300万"></div></div>
+    <div class="filter-line"><b>掲載元</b><div class="filter-bar" id="watch-company-bar" role="group" aria-label="掲載元"></div></div>
+    <div class="filter-line"><b>注目条件</b><div class="filter-bar" id="watch-flags-bar" role="group" aria-label="注目条件"></div></div>
+    <label id="watch-limit" hidden>必要な値引き率 <input type="number" min="0" max="100" step="any" value="15" aria-label="物件ウォッチの値引き率の上限"> %以内</label>
+  </details>
+  <div class="results"><h2>掲載物件</h2><span class="count" id="watch-count" aria-live="polite"></span>
+    <button id="watch-clear" class="clear-search" hidden>条件を解除</button>
+    <select id="watch-sort" aria-label="物件ウォッチの並び順"><option value="new">新しい順</option><option value="low">価格が安い順</option><option value="high">価格が高い順</option></select></div>
   <div id="watch-spinner">読み込み中…</div>
   <div id="watch-errbox" style="display:none"></div>
   <div class="list" id="watch-list"></div>
+  <button id="watch-more" hidden></button>
 </div>
 
 <div id="watch-setup-view">
@@ -267,8 +279,9 @@
 </dialog>
 <dialog id="valuation" aria-labelledby="value-title"><form></form></dialog>
 <script src="workspace.js"></script>
-<script src="watch.js?v=2"></script>
-<script src="appraisal.js?v=3"></script>
+<script src="watch-search.js?v=1"></script>
+<script src="watch.js?v=3"></script>
+<script src="appraisal.js?v=4"></script>
 <script>
 // ── 設定 ───────────────────────────────────────────────
 const LS_URL   = 'reins_gas_url';
@@ -597,6 +610,7 @@ function applyCsv(text, live = false) {
   allProps = rows.slice(1).map(r => rowToProp(header, r)).filter(p => p.key);
   applyObservedDates(allProps, live);
   Appraisal.buildIndex(allProps);
+  if (currentSource === "watch") Watch.render();
   computeChangeFlags(allProps);   // 値下げ / 再掲 を前回スナップショットと比較して付与
   seenThreshold = Number(localStorage.getItem(LS_SEEN) || 0);
   buildAreaBar();
@@ -607,6 +621,12 @@ function applyCsv(text, live = false) {
 
 // 前回のCSVで即描画する（GASの応答は数秒〜数十秒かかるため、待たずに中身を出す）。
 // 既読化やスナップショット更新はここでは一切行わない＝NEW判定は本体取得時のみ動かす。
+function prepareWatchMarkets() {
+  if (!allProps.length && localStorage.getItem(LS_CSV)) renderFromCache();
+}
+function refreshWatchMarkets() {
+  if (gasUrl && token && !openedSources.has('reins')) loadSource('reins');
+}
 function renderFromCache() {
   const text = localStorage.getItem(LS_CSV);
   if (!text) return false;
@@ -823,6 +843,12 @@ function setArea(val) {
   buildAreaBar(); buildFilterBar(); render();
 }
 
+function clearReinsSearch() {
+  areaFilter.clear(); saveAreaFilter(); filterType = ''; saleFilter = ''; showFavsOnly = false;
+  document.getElementById('search').value = '';
+  buildAreaBar(); buildFilterBar();
+  document.querySelector('#profit-bar [data-profit="all"]').click();
+}
 function render() {
   const q = document.getElementById('search').value.trim().toLowerCase();
   let list = allProps.slice();
@@ -836,6 +862,7 @@ function render() {
     ...areaFilter, showFavsOnly ? 'お気に入り' : filterType, saleFilter,
     profitButton?.dataset.profit !== 'all' ? profitButton?.textContent : ''
   ].filter(Boolean).join(' · ');
+  document.getElementById("reins-clear").hidden = !(q || areaFilter.size || filterType || showFavsOnly || saleFilter || profitButton?.dataset.profit !== "all");
   buildSaleBar(list);
   if (saleFilter) list = list.filter(p => saleGroup(p) === saleFilter);
   list = list.filter(Appraisal.matches);
