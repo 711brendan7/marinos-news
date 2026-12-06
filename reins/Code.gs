@@ -15,12 +15,12 @@ const PROP_HEADERS = [
   "接道状況", "接道１",
   "所在地", "路線", "駅", "徒歩(分)", "バス",
   "商号", "電話番号", "取得日時", "図面/詳細", "フォルダ", "サムネイル",
-  "掲載順"
+  "掲載順", "マンション名"
 ];
 const PROP_COL_WIDTHS = [
   130, 80, 100, 70, 90, 80, 70, 70,
   90, 90, 90, 90, 70, 110, 200, 130, 110, 70, 80,
-  170, 110, 110, 60, 60, 160, 70
+  170, 110, 110, 60, 60, 160, 70, 180
 ];
 // 掲載順（REINS最新順）を書き込む列。W/X/Y の数式を壊さないよう独立列で持つ。
 const ORDER_COL = 26;  // Z列
@@ -179,6 +179,7 @@ function buildPropertyRows_(props) {
 
 // ── シートのヘッダー行を設定 ──────────────────────────────────
 function setupSheetHeader_(sheet) {
+  ensureOrderColumn_(sheet);
   sheet.getRange(1, 1, 1, PROP_HEADERS.length)
     .setValues([PROP_HEADERS])
     .setBackground("#1a73e8")
@@ -191,6 +192,10 @@ function setupSheetHeader_(sheet) {
 
 // ── HYPERLINK 式でリンク列を設定（col 23: 図面, col 24: フォルダ, col 25: サムネイル） ──
 function applyRichTextLinks_(sheet, props, startRow) {
+  ensureOrderColumn_(sheet);
+  if (props.length && sheet.getRange(1, 27).getValue() === "マンション名") {
+    sheet.getRange(startRow, 27, props.length, 1).setValues(props.map(p => [p.buildingName || ""]));
+  }
   props.forEach((p, idx) => {
     const row = idx + startRow;
     if (p.driveUrl) {
@@ -364,9 +369,10 @@ function appendToPropertySheet(properties, spreadsheetId) {
 
 // ── 掲載順列(Z)とヘッダーを確保 ───────────────────────────────
 function ensureOrderColumn_(sheet) {
-  if (sheet.getMaxColumns() < ORDER_COL) {
-    sheet.insertColumnsAfter(sheet.getMaxColumns(), ORDER_COL - sheet.getMaxColumns());
+  if (sheet.getMaxColumns() < PROP_HEADERS.length) {
+    sheet.insertColumnsAfter(sheet.getMaxColumns(), PROP_HEADERS.length - sheet.getMaxColumns());
   }
+  if (!sheet.getRange(1, 27).getValue()) sheet.getRange(1, 27).setValue("マンション名");
   if (String(sheet.getRange(1, ORDER_COL).getValue()) !== "掲載順") {
     sheet.getRange(1, ORDER_COL).setValue("掲載順");
   }
@@ -402,6 +408,9 @@ function updatePropsFields_(spreadsheetId, updates, listedByType) {
     const zCol  = sheet.getRange(2, ORDER_COL, n, 1).getValues();  // Z 掲載順
     const wCol  = sheet.getRange(2, 23, n, 1).getValues();  // W 図面/詳細（空判定用）
     const wFml  = sheet.getRange(2, 23, n, 1).getFormulas(); // 既存HYPERLINK式の有無
+    const names = sheet.getRange(1, 27).getValue() === "マンション名"
+      ? sheet.getRange(2, 27, n, 1).getValues() : null;
+    let namesChanged = false;
     const listed = (listedByType && listedByType[name])
       ? new Set(listedByType[name].map(String)) : null;
     let dC = false, dE = false, dK = false, dL = false, dZ = false;
@@ -411,6 +420,10 @@ function updatePropsFields_(spreadsheetId, updates, listedByType) {
       const no = String(noCol[i][0]);
       const u = map[no];
       if (u) {
+        if (names && u.buildingName && names[i][0] !== u.buildingName) {
+          names[i][0] = u.buildingName;
+          namesChanged = true;
+        }
         // 図面リンクが空の行だけ後埋め（既存の正しいリンクは絶対に上書きしない）
         const wEmpty = !wFml[i][0] && String(wCol[i][0]).trim() === "";
         if (u.driveUrl && wEmpty) {
@@ -443,6 +456,7 @@ function updatePropsFields_(spreadsheetId, updates, listedByType) {
         }
       }
     }
+    if (namesChanged) sheet.getRange(2, 27, n, 1).setValues(names);
     if (dC) sheet.getRange(2, 3, n, 1).setValues(cCol);
     if (dE) sheet.getRange(2, 5, n, 1).setValues(eCol);
     if (dK) sheet.getRange(2, 11, n, 1).setValues(kCol);
@@ -659,10 +673,12 @@ function doGet(e) {
         const formulas = rng.getFormulas();  // HYPERLINK から実URLを取り出す
         const header = data[0].map(String);
         if (!header.some(h => h.indexOf("物件") >= 0 || h.indexOf("価格") >= 0)) return;
+        // 旧シートが先頭でも、追加列を全シートで同じCSV位置に揃える。
+        const nameCol = header.indexOf("マンション名");
         const start = headerDone ? 1 : 0;
         headerDone = true;
         for (let r = start; r < data.length; r++) {
-          const rowOut = data[r].map((v, c) => {
+          const rowOut = data[r].slice(0, ORDER_COL).map((v, c) => {
             const fml = formulas[r][c];
             if (fml) {
               const m = fml.match(/HYPERLINK\("([^"]+)"/i);
@@ -670,6 +686,8 @@ function doGet(e) {
             }
             return esc(v);
           });
+          while (rowOut.length < ORDER_COL) rowOut.push("");
+          rowOut.push(r === 0 ? "マンション名" : esc(nameCol >= 0 ? data[r][nameCol] : ""));
           lines.push(rowOut.join(","));
         }
       });

@@ -725,7 +725,18 @@ def parse_properties(html, tab_label):
     return properties
 
 
+def _building_name(text):
+    match = re.search(r'(?:マンション名|建物名(?:称)?)[ \t　]*[：:\t　 ]+[ \t　]*([^\n\r\t]+)|(?:マンション名|建物名称?)\s*\n[ \t　]*([^\n\r\t]+)', text)
+    if not match:
+        return ""
+    value = (match.group(1) or match.group(2)).strip()
+    return re.split(r'\s+(?:所在地|部屋番号|所在階|専有面積|間取り)[：:\s]', value)[0].strip()
+
+
 def _extract_from_text(p, text):
+    name = _building_name(text)
+    if name:
+        p.setdefault("buildingName", name)
     # 物件種目（売土地・売地→土地 に正規化）
     type_map = {"売土地": "土地", "売地": "土地", "売一戸建": "戸建",
                 "売マンション": "区分", "売外全": "アパート", "売外一": "収益物件（区分）"}
@@ -740,7 +751,7 @@ def _extract_from_text(p, text):
         p.setdefault("torihiki", torihiki.group(1))
 
     # 取引状況
-    status = re.search(r'(公開中|書面による購入申し込みのみ|売主都合で一時紹介停止中)', text)
+    status = re.search(r'(公開中|書面による購入申(?:し込(?:み)?|込(?:み)?)(?:あり|有り|のみ)|売主都合で一時紹介停止中)', text)
     if status:
         p.setdefault("torihikiStatus", status.group(1))
 
@@ -848,6 +859,10 @@ async def extract_with_js(page):
 def _extract_detail_fields(text):
     """詳細ページテキストから各種フィールドを抽出して dict を返す"""
     result = {}
+
+    name = _building_name(text)
+    if name:
+        result["buildingName"] = name
 
     # 商号
     for pat in [r'商\s*号\s*[：:\s]+([^\n\t　]{2,40})',
@@ -1413,6 +1428,7 @@ async def download_phase(page, context, all_properties, condition):
                     "yoseki":      cached.get("yoseki", "") or prop.get("yoseki", ""),
                     "sqmPrice":    cached.get("sqmPrice", "") or prop.get("sqmPrice", ""),
                     "tsuboPrice":  cached.get("tsuboPrice", "") or prop.get("tsuboPrice", ""),
+                    "buildingName": prop.get("buildingName") or cached.get("buildingName", ""),
                     "buildingArea": cached.get("buildingArea", ""),
                     "landArea":    cached.get("landArea", "") or prop.get("landArea", ""),
                     "fetchedAt":   cached["fetchedAt"],
@@ -1446,7 +1462,7 @@ async def download_phase(page, context, all_properties, condition):
                 # 詳細ページで取得したフィールドで上書き（空の場合のみ）
                 # landArea は一覧に載らない足立区等で詳細から補完（戸建の 価格÷土地面積 評価に使う）。
                 for field in ["shogo", "kenpei", "yoseki", "sqmPrice", "tsuboPrice",
-                              "buildingArea", "landArea"]:
+                              "buildingArea", "landArea", "buildingName"]:
                     if detail.get(field) and not prop.get(field):
                         prop[field] = detail[field]
                 # 徒歩分は図面/詳細を優先（一覧に載らない足立区等で拾う）＝取れたら上書き
@@ -1481,6 +1497,7 @@ async def download_phase(page, context, all_properties, condition):
                         "yoseki":      prop.get("yoseki", ""),
                         "sqmPrice":    prop.get("sqmPrice", ""),
                         "tsuboPrice":  prop.get("tsuboPrice", ""),
+                        "buildingName": prop.get("buildingName", ""),
                         "buildingArea": prop.get("buildingArea", ""),
                         "landArea":    prop.get("landArea", ""),
                         "fetchedAt":    fetched_at,
@@ -1767,6 +1784,8 @@ async def main():
             # （W列が空の行だけ GAS 側で後埋めされる。既存リンクは上書きしない）
             for p in cond_props:
                 no = p.get("reinsNo")
+                if no in fresh_updates and p.get("buildingName"):
+                    fresh_updates[no]["buildingName"] = p["buildingName"]
                 if no and no in fresh_updates and p.get("driveUrl"):
                     fresh_updates[no]["driveUrl"]  = p.get("driveUrl", "")
                     fresh_updates[no]["folderUrl"] = p.get("folderUrl", "")

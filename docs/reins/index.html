@@ -68,7 +68,7 @@
     .price { color: #c0392b; font-weight: 700; font-size: 19px; margin-bottom: 8px; }
     .price .unit { font-size: 13px; font-weight: 600; }
     .meta { font-size: 13px; color: #48484a; line-height: 1.6; }
-    .meta .lbl { color: #aeaeb2; display: inline-block; width: 4.5em; }
+    .meta .lbl { color: #aeaeb2; display: inline-block; min-width: 4.5em; margin-right: .4em; }
     .reasons { margin-top: 9px; font-size: 12px; color: #5a5a5f; line-height: 1.6; background: #f7f8fa; border-radius: 9px; padding: 8px 11px; }
     .reasons .warn { color: #c0392b; font-weight: 600; }
     .open-btn { display: block; margin-top: 12px; padding: 11px; background: #1a73e8; color: #fff; text-align: center; border-radius: 10px; font-size: 15px; font-weight: 700; text-decoration: none; }
@@ -111,7 +111,7 @@
       <button class="tab" id="tab-reins" onclick="setTab('reins')">📋 REINS順</button>
     </div>
     <div class="search-row">
-      <input type="search" id="search" placeholder="キーワード検索（所在地・商号・物件番号）" oninput="render()">
+      <input type="search" id="search" placeholder="キーワード検索（所在地・マンション名・商号・物件番号）" oninput="render()">
     </div>
   </header>
   <div class="filter-bar" id="area-bar"></div>
@@ -560,6 +560,8 @@ function rowToProp(header, r) {
   return {
     key:      (o['物件番号'] || '').trim(),
     ptype:    (o['物件種目'] || '').trim(),
+    buildingName: (o['マンション名'] || o['建物名'] || '').trim(),
+    tradeStatus: (o['取引状況'] || '').trim(),
     price_man: num(o['価格']),
     land_m2:   num(o['土地面積']),
     building_m2: num(o['建物面積']),
@@ -658,7 +660,7 @@ function render() {
   if (areaFilter.size) list = list.filter(p => areaFilter.has(p.area));   // エリア絞り込み（複数可）
   if (showFavsOnly) list = list.filter(p => favs.has(p.key));
   else if (filterType) list = list.filter(p => p.ptype === filterType);
-  if (q) list = list.filter(p => (p.address + p.shogo + p.key + p.station).toLowerCase().includes(q));
+  if (q) list = list.filter(p => (p.address + p.buildingName + p.shogo + p.key + p.station).toLowerCase().includes(q));
 
   if (activeTab === 'reins') list.sort((a, b) => a.reinsOrder - b.reinsOrder || b.ts - a.ts);  // REINS掲載順
   else list.sort((a, b) => b.ts - a.ts || a.reinsOrder - b.reinsOrder);  // 新しい順（取得日時→掲載順）
@@ -681,12 +683,25 @@ function render() {
   el.innerHTML = list.map((p, i) => cardHtml(p, i + 1)).join('');
 }
 
+function listingStatus(p) {
+  // 掲載外になった行にも以前の取引状況が残る。
+  if (p.reinsOrder === 99999) return 'REINS掲載外（成約未確認）';
+  if (p.tradeStatus === '公開中') return '販売中（REINS公開中）';
+  if (p.tradeStatus) return p.tradeStatus;
+  if (p.reinsOrder > 0 && p.reinsOrder < 99999) return 'REINS掲載あり・販売状況未確認';
+  return '販売状況未確認';
+}
+
 function cardHtml(p, rank) {
   const fresh = isFresh(p);
   const isFav = favs.has(p.key);
   const title = p.address || p.key || '（番号のみ）';
   const traffic = [p.line, p.station, p.station_min ? `徒歩${p.station_min}分` : '', p.bus].filter(Boolean).join(' ');
   const meta = [];
+  if (p.ptype.includes('区分') || p.ptype.includes('マンション')) {
+    meta.push(`<div><span class="lbl">マンション名</span>${escapeHtml(p.buildingName || '未取得')}</div>`);
+  }
+  meta.push(`<div><span class="lbl">販売状況</span>${escapeHtml(listingStatus(p))}</div>`);
   if (traffic) meta.push(`<div><span class="lbl">交通</span>${escapeHtml(traffic)}</div>`);
   const areas = [];
   if (p.land_m2) areas.push(`土地${p.land_m2}㎡`);
