@@ -123,7 +123,7 @@ const Appraisal = (() => {
     if (filter === 'all') return true;
     const results = get(p);
     if (filter === 'review') return !results.some(r => r.ready);
-    return results.some(r => r.ready && r.cap > 0 && (filter==='ask' ? r.needed===0 :
+    return results.some(r => r.known && r.cap > 0 && (filter==='ask' ? r.needed===0 :
       r.needed>0 && r.pct<=maxDiscount));
   }
   function summary(r) {
@@ -200,7 +200,7 @@ const Appraisal = (() => {
       money(e.price)+' ／ '+e.area+'㎡'+(mode==='land'||mode==='demolish'?' ／ '+money(e.price/e.area*3.305785)+'/坪':'')+
       (e.floor?' ／ '+escapeHtml(e.floor):'')+(e.condition?' ／ '+escapeHtml(e.condition):'')+'</li>').join('');
     f.querySelector('#value-evidence').innerHTML='<p>'+(mode==='condo'?'同住所・同名マンション':'同町名・同種別')+
-      'の直近2年、面積±25%を比較。成約、売出、過去の売出の順に単価中央値を使います。売出1件または過去の売出だけの場合は、内容を確認してチェックするまで利益候補に含めません。階・築年・改修差は個別に補正してください。</p>'+
+      'の直近2年、面積±25%を比較。成約、売出、過去の売出の順に単価中央値を使います。利益の絞り込みには「要確認」の試算も含みます。売出1件または過去の売出だけの場合は、比較事例と費用を確認してください。階・築年・改修差は個別に補正してください。</p>'+
       (lines?'<ul>'+lines+'</ul>':'<p>条件を満たす比較事例はありません。</p>');
   }
   function init() {
