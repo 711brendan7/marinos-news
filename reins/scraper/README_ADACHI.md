@@ -48,3 +48,7 @@ cd /Users/masato/test-project/reins/scraper
 - 足立区は独立スプレッドシートのため、既存 PWA（`docs/reins.html`・三浦シート）には**表示されない**。
   スマホでも足立区を見たい場合は PWA 側の対応が別途必要（未実装）。
 - `LINE_TO`（汎用の宛先上書き）と `LINE_TO_ADACHI`（足立区専用）は別物。三浦の通知先は従来どおり `LINE_USER_ID`。
+
+## 区分の図面からの名称取得
+
+巡回時、建物名が空の区分は、ダウンロードした図面の文字を読み取ります。スキャン図面には日本語のTesseractを使います。巡回端末のPython環境には `requirements.txt` を適用し、macOSでは `brew install tesseract tesseract-lang`、Debian系では `apt install tesseract-ocr tesseract-ocr-jpn` でOCRを用意します。`tesseract --list-langs` に `jpn` があることを確認してください。抽出した建物名は既存の `buildingName` として送信されます。

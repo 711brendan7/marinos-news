@@ -11,6 +11,7 @@ import sys
 from datetime import datetime
 
 import requests
+from drawing_name import read_drawing_name
 from bs4 import BeautifulSoup
 from dotenv import load_dotenv
 from playwright.async_api import async_playwright, TimeoutError as PWTimeout
@@ -1451,6 +1452,9 @@ async def download_phase(page, context, all_properties, condition):
             fetched_at = datetime.now().strftime("%Y/%m/%d %H:%M")
             detail = detail or {}
 
+            if (file_path and ("区分" in prop["propertyType"] or "マンション" in prop["propertyType"])
+                    and not prop.get("buildingName") and not detail.get("buildingName")):
+                detail["buildingName"] = await asyncio.to_thread(read_drawing_name, file_path)
             if file_path:
                 drive_url = upload_to_drive(file_path, folder_id)
                 prop.update({

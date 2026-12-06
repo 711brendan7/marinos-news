@@ -4,12 +4,12 @@
   <meta charset="UTF-8">
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
   <meta http-equiv="Pragma" content="no-cache">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="REINS仕入れ">
-  <meta name="theme-color" content="#1a73e8">
+  <meta name="theme-color" content="#123d43">
   <link rel="apple-touch-icon" href="icon-180.png">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="manifest" href="manifest.webmanifest">
@@ -90,6 +90,45 @@
     #setup-form input:focus { border-color: #1a73e8; background: #fff; }
     #setup-form button { width: 100%; margin-top: 22px; padding: 13px; background: #1a73e8; color: #fff; border: none; border-radius: 11px; font-size: 16px; font-weight: 700; cursor: pointer; }
     .hint { font-size: 12px; color: #8e8e93; margin-top: 6px; line-height: 1.5; }
+    :root { --ink:#16383c; --teal:#09655e; --line:#d1dfdc; --muted:#566d70; }
+    body { background:#edf3f1; color:var(--ink); }
+    header { position:static; background:#123d43; color:white; padding:18px max(16px,calc((100% - 960px)/2)) 15px; }
+    .head-row { align-items:center; flex-wrap:wrap; }
+    h1 { font-size:clamp(20px,4.8vw,28px); letter-spacing:-.04em; }
+    .scrape-btn,.refresh-btn { min-height:40px; padding:8px 13px; font-size:13px; }
+    .scrape-btn { background:#b9f0d7; color:#10423c; }
+    .refresh-btn { background:#28545a; border:1px solid #67908f; }
+    #last-run { background:transparent; color:#d5e4e2; padding:4px 0; }
+    .tabs { width:min(300px,100%); background:#204c51; }
+    .tab { color:#dcebe6; min-height:38px; }
+    .tab.active { color:var(--ink); }
+    .search-row input { min-height:44px; border:none; background:white; }
+    .filters,.results,.list { width:min(100%,992px); margin:auto; }
+    .filters { padding:14px 16px 6px; }
+    .filter-line { display:grid; grid-template-columns:4.3em minmax(0,1fr); align-items:center; gap:4px; }
+    .filter-line:has(.filter-bar:empty) { display:none; }
+    .filter-line b { font-size:12px; color:var(--muted); }
+    .filter-bar { padding:4px 0; }
+    .filter-btn { min-height:39px; border-radius:9px; color:var(--ink); border-color:var(--line); }
+    .filter-btn.active { background:var(--teal); border-color:var(--teal); }
+    .results { display:flex; align-items:baseline; gap:10px; padding:12px 16px 8px; }
+    .results h2 { font-size:17px; }
+    .count,.meta .lbl,.date,.address { color:var(--muted); }
+    .list { display:grid; gap:12px; align-items:start; padding:0 16px 40px; }
+    .card { margin:0; border:1px solid var(--line); border-left-width:4px; border-radius:14px; padding:15px 16px; box-shadow:0 3px 12px #173e3810; }
+    .fav-btn { min-width:42px; min-height:42px; color:var(--muted); }
+    .card-top { margin-bottom:2px; }
+    .ptype { background:#e7f0ed; color:#265453; }
+    .sale-tag { display:inline-block; margin-bottom:8px; font-size:12px; color:#4d6264; }
+    .sale-tag.available { color:#07654e; font-weight:700; }
+    .sale-tag::before { content:""; display:inline-block; width:.55em; height:.55em; margin-right:.5em; border-radius:50%; background:currentColor; }
+    .title { font-size:19px; margin-bottom:4px; }
+    .address { font-size:13px; }
+    .price { color:var(--ink); font-size:26px; letter-spacing:-.04em; margin:6px 0 9px; }
+    .meta { border-top:1px solid #e4ecea; padding-top:9px; line-height:1.7; }
+    .open-btn { background:var(--teal); min-height:44px; }
+    :focus-visible { outline:3px solid #ecab49; outline-offset:2px; }
+    @media(min-width:700px) { .list { grid-template-columns:repeat(2,minmax(0,1fr)); } .empty { grid-column:1/-1; } }
   </style>
 </head>
 <body>
@@ -98,7 +137,7 @@
   <header>
     <div class="head-row">
       <h1>REINS仕入れ</h1>
-      <span class="count" id="count"></span>
+
       <span class="count" id="updating" style="display:none">更新中…</span>
       <button class="scrape-btn" id="scrape-btn" onclick="requestScrape()">今すぐ巡回</button>
       <button class="refresh-btn" onclick="loadProps(allProps.length > 0)">更新</button>
@@ -106,16 +145,20 @@
     </div>
     <div id="scrape-status" style="display:none"></div>
     <div id="last-run"></div>
-    <div class="tabs">
-      <button class="tab active" id="tab-new" onclick="setTab('new')">🆕 新しい順</button>
-      <button class="tab" id="tab-reins" onclick="setTab('reins')">📋 REINS順</button>
+    <div class="tabs" aria-label="並び順">
+      <button class="tab active" id="tab-new" onclick="setTab('new')">新しい順</button>
+      <button class="tab" id="tab-reins" onclick="setTab('reins')">REINS順</button>
     </div>
     <div class="search-row">
-      <input type="search" id="search" placeholder="キーワード検索（所在地・マンション名・商号・物件番号）" oninput="render()">
+      <input type="search" id="search" aria-label="物件検索（所在地・マンション名・商号・物件番号・販売状況）" placeholder="所在地・マンション名・物件番号で検索" oninput="render()">
     </div>
   </header>
-  <div class="filter-bar" id="area-bar"></div>
-  <div class="filter-bar" id="filter-bar"></div>
+  <section class="filters" aria-label="物件の絞り込み">
+    <div class="filter-line"><b>エリア</b><div class="filter-bar" id="area-bar"></div></div>
+    <div class="filter-line"><b>種別</b><div class="filter-bar" id="filter-bar"></div></div>
+    <div class="filter-line"><b>販売状況</b><div class="filter-bar" id="sale-bar" aria-label="販売状況"></div></div>
+  </section>
+  <div class="results"><h2>物件一覧</h2><span class="count" id="count" aria-live="polite"></span></div>
   <div id="spinner">読み込み中…</div>
   <div id="errbox" style="display:none"></div>
   <div class="list" id="list"></div>
@@ -165,6 +208,7 @@ let gasUrl = localStorage.getItem(LS_URL) || DEFAULT_URL;
 try { localStorage.removeItem(LS_SID); } catch (_) {}
 let token  = localStorage.getItem(LS_TOKEN) || '';
 let allProps = [];
+let saleFilter = '';
 let filterType = '';
 // エリア（市区町村）絞り込み。複数選択可（空＝全エリア）。
 // 旧版は文字列1件で保存していたため、文字列でも配列(JSON)でも読めるようにしておく。
@@ -660,8 +704,10 @@ function render() {
   if (areaFilter.size) list = list.filter(p => areaFilter.has(p.area));   // エリア絞り込み（複数可）
   if (showFavsOnly) list = list.filter(p => favs.has(p.key));
   else if (filterType) list = list.filter(p => p.ptype === filterType);
-  if (q) list = list.filter(p => (p.address + p.buildingName + p.shogo + p.key + p.station).toLowerCase().includes(q));
+  if (q) list = list.filter(p => (p.address + p.buildingName + p.shogo + p.key + p.station + listingStatus(p)).toLowerCase().includes(q));
 
+  buildSaleBar(list);
+  if (saleFilter) list = list.filter(p => saleGroup(p) === saleFilter);
   if (activeTab === 'reins') list.sort((a, b) => a.reinsOrder - b.reinsOrder || b.ts - a.ts);  // REINS掲載順
   else list.sort((a, b) => b.ts - a.ts || a.reinsOrder - b.reinsOrder);  // 新しい順（取得日時→掲載順）
 
@@ -675,13 +721,44 @@ function render() {
         (lastDiag ? '<pre style="text-align:left;white-space:pre-wrap;word-break:break-all;background:#f2f2f7;color:#636366;font-size:11px;padding:10px;border-radius:8px;margin-top:12px">' + escapeHtml(lastDiag) + '</pre>' : '') +
         '<div style="margin-top:14px"><button class="btn-retry" style="padding:9px 16px;border:none;border-radius:9px;background:#1a73e8;color:#fff;font-weight:600;margin-right:8px" onclick="loadProps()">更新</button>' +
         '<button class="btn-reset" style="padding:9px 16px;border:none;border-radius:9px;background:#f2f2f7;color:#636366;font-weight:600" onclick="resetConfig()">接続設定をやり直す</button></div></div>'
-      : (showFavsOnly
+      : (showFavsOnly && !favs.size
           ? '<div class="empty">お気に入りはまだありません。<br>各カード右上の ☆ をタップすると登録できます。</div>'
           : '<div class="empty">該当する物件がありません（絞り込みを解除してください）</div>');
     return;
   }
   el.innerHTML = list.map((p, i) => cardHtml(p, i + 1)).join('');
 }
+
+function saleGroup(p) {
+  if (p.reinsOrder === 99999) return '掲載外';
+  if (p.tradeStatus === '公開中' || p.tradeStatus === '販売中') return '販売中';
+  if (/停止/.test(p.tradeStatus)) return '紹介停止';
+  if (/申込|申し込/.test(p.tradeStatus)) return '申込みあり';
+  if (['成約', '成約済', '成約済み'].includes(p.tradeStatus)) return '成約';
+  return p.tradeStatus || '未確認';
+}
+
+function buildSaleBar(list) {
+  const counts = new Map([['販売中', 0], ['掲載外', 0], ['未確認', 0]]);
+  for (const p of list) {
+    const key = saleGroup(p);
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  if (saleFilter && !counts.has(saleFilter)) counts.set(saleFilter, 0);
+  const bar = document.getElementById('sale-bar');
+  const buttons = [['', list.length], ...counts].map(([key, count]) => {
+    const active = key === saleFilter;
+    return `<button type="button" data-status="${escapeAttr(key)}" aria-pressed="${active}" class="filter-btn ${active ? 'active' : ''}">${escapeHtml(key || 'すべて')} ${count}</button>`;
+  }).join('');
+  if (bar.innerHTML !== buttons) bar.innerHTML = buttons;
+}
+document.getElementById('sale-bar').addEventListener('click', e => {
+  const btn = e.target.closest('button');
+  if (!btn) return;
+  saleFilter = btn.dataset.status;
+  render();
+  [...document.querySelectorAll('#sale-bar button')].find(b => b.dataset.status === saleFilter)?.focus({preventScroll:true});
+});
 
 function listingStatus(p) {
   // 掲載外になった行にも以前の取引状況が残る。
@@ -695,13 +772,14 @@ function listingStatus(p) {
 function cardHtml(p, rank) {
   const fresh = isFresh(p);
   const isFav = favs.has(p.key);
-  const title = p.address || p.key || '（番号のみ）';
+  const condo = /区分|マンション/.test(p.ptype);
+  const title = (condo && p.buildingName) || p.address || p.key || '（番号のみ）';
   const traffic = [p.line, p.station, p.station_min ? `徒歩${p.station_min}分` : '', p.bus].filter(Boolean).join(' ');
   const meta = [];
-  if (p.ptype.includes('区分') || p.ptype.includes('マンション')) {
+  if (condo && !p.buildingName) {
     meta.push(`<div><span class="lbl">マンション名</span>${escapeHtml(p.buildingName || '未取得')}</div>`);
   }
-  meta.push(`<div><span class="lbl">販売状況</span>${escapeHtml(listingStatus(p))}</div>`);
+
   if (traffic) meta.push(`<div><span class="lbl">交通</span>${escapeHtml(traffic)}</div>`);
   const areas = [];
   if (p.land_m2) areas.push(`土地${p.land_m2}㎡`);
@@ -723,7 +801,9 @@ function cardHtml(p, rank) {
         <span class="date">${escapeHtml(fmtDate(p.ts))}</span>
         <button class="fav-btn ${isFav ? 'on' : ''}" data-key="${escapeAttr(p.key)}" onclick="toggleFav('${jsEsc(p.key)}')" aria-label="お気に入り">${isFav ? '★' : '☆'}</button>
       </div>
+      <div class="sale-tag ${saleGroup(p) === '販売中' ? 'available' : ''}">${escapeHtml(listingStatus(p))}</div>
       <div class="title">${escapeHtml(title)}</div>
+      ${condo && p.buildingName && p.address ? `<div class="address">${escapeHtml(p.address)}</div>` : ''}
       ${p.price_man ? `<div class="price">${Number(p.price_man).toLocaleString()}<span class="unit"> 万円</span></div>` : ''}
       ${meta.length ? `<div class="meta">${meta.join('')}</div>` : ''}
       ${url ? `<a class="open-btn" href="${escapeAttr(url)}" target="_blank" rel="noopener">図面・詳細を見る →</a>` : ''}
