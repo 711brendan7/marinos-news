@@ -129,6 +129,30 @@
     .open-btn { background:var(--teal); min-height:44px; }
     :focus-visible { outline:3px solid #ecab49; outline-offset:2px; }
     @media(min-width:700px) { .list { grid-template-columns:repeat(2,minmax(0,1fr)); } .empty { grid-column:1/-1; } }
+    .value-card { width:100%; display:block; text-align:left; background:#edf6f3; color:#123e3f; border:1px solid #c5ded5; border-radius:9px; padding:10px 12px; margin:8px 0 12px; cursor:pointer; }
+    .value-card strong,.value-card small,.value-card span { display:block; }
+    .value-card strong { font-size:14px; line-height:1.55; }
+    .value-card small,.value-card span { font-size:12px; color:#43615e; }
+    .value-card div+div,.value-card span { margin-top:5px; }
+    #discount-limit { margin:7px 0 5px 4.3em; font-size:14px; }
+    #discount-limit input { width:5em; font-size:16px; padding:5px; }
+    #valuation { color:var(--ink); width:min(95vw,600px); max-height:88vh; overflow:auto; margin:auto; border:1px solid var(--line); border-radius:16px; padding:18px; }
+    #valuation::backdrop { background:rgba(15,40,42,.5); }
+    #valuation form { display:grid; gap:12px; }
+    .value-head { display:flex;align-items:center;justify-content:space-between; }
+    .value-head h2 { font-size:20px; }
+    #valuation p,#valuation li { font-size:13px;line-height:1.65; }
+    #valuation ul { padding-left:20px; }
+    #valuation output { background:#e8f5ee; padding:12px;border-radius:8px;font-weight:bold;line-height:1.6; }
+    #valuation details { border-top:1px solid var(--line);padding:8px 0; }
+    #valuation summary { cursor:pointer;font-weight:700;padding:6px 0; }
+    #valuation label { display:grid;align-content:end;gap:4px;font-size:13px; }
+    #valuation input,#valuation select { min-width:0;width:100%;padding:8px;font-size:16px;border:1px solid var(--line);border-radius:7px;background:white; }
+    #valuation .verify { display:flex;align-items:center; }
+    #valuation .verify input { width:auto; }
+    .value-grid { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:8px 0; }
+    #valuation button { border:0;border-radius:8px;padding:9px 14px;cursor:pointer; }
+    #valuation .value-save { background:var(--teal);color:white;font-size:16px; }
   </style>
 </head>
 <body>
@@ -157,6 +181,13 @@
     <div class="filter-line"><b>エリア</b><div class="filter-bar" id="area-bar"></div></div>
     <div class="filter-line"><b>種別</b><div class="filter-bar" id="filter-bar"></div></div>
     <div class="filter-line"><b>販売状況</b><div class="filter-bar" id="sale-bar" aria-label="販売状況"></div></div>
+    <div class="filter-line"><b>利益300万</b><div class="filter-bar" id="profit-bar" role="group" aria-label="税引前利益300万円の絞り込み">
+      <button class="filter-btn active" data-profit="all" aria-pressed="true">すべて</button>
+      <button class="filter-btn" data-profit="ask" aria-pressed="false">売値で達成</button>
+      <button class="filter-btn" data-profit="offer" aria-pressed="false">指値で達成</button>
+      <button class="filter-btn" data-profit="review" aria-pressed="false">要査定</button>
+    </div></div>
+    <div id="discount-limit" hidden><label>必要な値引き率 <input aria-label="値引き率の上限" type="number" min="0" max="100" step="any" value="15"> %以内</label></div>
   </section>
   <div class="results"><h2>物件一覧</h2><span class="count" id="count" aria-live="polite"></span></div>
   <div id="spinner">読み込み中…</div>
@@ -179,6 +210,8 @@
   </div>
 </div>
 
+<dialog id="valuation" aria-labelledby="value-title"><form></form></dialog>
+<script src="appraisal.js?v=1"></script>
 <script>
 // ── 設定 ───────────────────────────────────────────────
 const LS_URL   = 'reins_gas_url';
@@ -505,6 +538,7 @@ function applyCsv(text, live = false) {
   const header = rows[0].map(h => stripParen(h));
   allProps = rows.slice(1).map(r => rowToProp(header, r)).filter(p => p.key);
   applyObservedDates(allProps, live);
+  Appraisal.buildIndex(allProps);
   computeChangeFlags(allProps);   // 値下げ / 再掲 を前回スナップショットと比較して付与
   seenThreshold = Number(localStorage.getItem(LS_SEEN) || 0);
   buildAreaBar();
@@ -634,6 +668,11 @@ function rowToProp(header, r) {
     ptype:    (o['物件種目'] || '').trim(),
     buildingName: (o['マンション名'] || o['建物名'] || '').trim(),
     tradeStatus: (o['取引状況'] || '').trim(),
+    unitArea: num(o['専有面積']) || num(o['土地面積']), // 区分の旧台帳では専有面積が土地面積列に入る
+    soldPrice: num(o['成約価格']),
+    soldTs: parseTs(o['成約日'] || o['成約年月日']),
+    condition: (o['リフォーム状況'] || '').trim(),
+    floor: (o['所在階'] || '').trim(),
     price_man: num(o['価格']),
     land_m2:   num(o['土地面積']),
     building_m2: num(o['建物面積']),
@@ -736,6 +775,7 @@ function render() {
 
   buildSaleBar(list);
   if (saleFilter) list = list.filter(p => saleGroup(p) === saleFilter);
+  list = list.filter(Appraisal.matches);
   if (activeTab === 'reins') list.sort((a, b) => a.reinsOrder - b.reinsOrder || b.ts - a.ts);  // REINS掲載順
   else list.sort((a, b) => b.ts - a.ts || a.reinsOrder - b.reinsOrder);  // 新しい順（取得日時→掲載順）
 
@@ -810,7 +850,8 @@ function cardHtml(p, rank) {
 
   if (traffic) meta.push(`<div><span class="lbl">交通</span>${escapeHtml(traffic)}</div>`);
   const areas = [];
-  if (p.land_m2) areas.push(`土地${p.land_m2}㎡`);
+  if (condo && p.unitArea) areas.push(`専有${p.unitArea}㎡`);
+  else if (p.land_m2) areas.push(`土地${p.land_m2}㎡`);
   if (p.building_m2) areas.push(`建物${p.building_m2}㎡`);
   if (areas.length) meta.push(`<div><span class="lbl">面積</span>${escapeHtml(areas.join(' / '))}</div>`);
   if (p.shogo) meta.push(`<div><span class="lbl">商号</span>${escapeHtml(p.shogo)}</div>`);
@@ -833,6 +874,7 @@ function cardHtml(p, rank) {
       <div class="title">${escapeHtml(title)}</div>
       ${condo && p.buildingName && p.address ? `<div class="address">${escapeHtml(p.address)}</div>` : ''}
       ${p.price_man ? `<div class="price">${Number(p.price_man).toLocaleString()}<span class="unit"> 万円</span></div>` : ''}
+      ${Appraisal.card(p)}
       ${meta.length ? `<div class="meta">${meta.join('')}</div>` : ''}
       ${url ? `<a class="open-btn" href="${escapeAttr(url)}" target="_blank" rel="noopener">図面・詳細を見る →</a>` : ''}
     </div>`;
@@ -866,6 +908,7 @@ function refreshOnResume() {
 document.addEventListener('visibilitychange', refreshOnResume);
 window.addEventListener('pageshow', (e) => { if (e.persisted) refreshOnResume(); });
 
+Appraisal.init();
 init();
 </script>
 </body>
