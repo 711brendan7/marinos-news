@@ -89,19 +89,117 @@ async function enablePush() {
   }
 }
 
+let sheetRequest = 0;
+const watchEl = id => document.getElementById('watch-' + id);
+
+function openImport() {
+  watchEl('setup-view').style.display = 'block';
+  watchEl('main-view').style.display = 'none';
+  watchEl('back').hidden = !allProps.length;
+}
+
+function closeImport() {
+  watchEl('setup-view').style.display = 'none';
+  watchEl('main-view').style.display = 'block';
+}
+
 function init() {
-  if (gasUrl && token) {
-    document.getElementById('watch-setup-view').style.display = 'none';
-    document.getElementById('watch-main-view').style.display  = 'block';
+  const connected = Boolean(gasUrl && token);
+  const cached = renderFromCache();
+  watchEl('scrape-btn').style.display = connected ? '' : 'none';
+  watchEl('import-options').hidden = connected;
+  if (connected) {
+    ++sheetRequest;
+    closeImport();
     showLastRunFromCache();
     fetchLastRun();
-    loadProps(renderFromCache());  // 前回のデータで即描画してから裏で最新を取る
+    loadProps(cached);
     initPush();
   } else {
-    document.getElementById('watch-setup-view').style.display = 'block';
-    document.getElementById('watch-main-view').style.display  = 'none';
+    watchEl('push-btn').style.display = 'none';
+    if (cached) closeImport();
+    else openImport();
+    reloadSheet();
   }
 }
+
+function listingsFromCSV(text) {
+  const rows = parseCSV(text.replace(/^\uFEFF/, ''));
+  const names = ['取得日時','会社名','物件名・タイトル','価格・賃料','所在地','面積・間取り','物件URL','会社URL'];
+  const header = rows.findIndex(row => names.every(name => row.includes(name)));
+  if (header < 0) throw new Error('「物件情報」シートのCSVを選んでください。');
+  const keys = ['date','company','title','price','address','layout','url','source','priceChange'];
+  const indices = [...names, '価格変更'].map(name => rows[header].indexOf(name));
+  // 初期のシートでは価格変更が見出しのないI列に入っている。
+  if (indices[8] === -1 && indices[7] === 7 && !rows[header][8]) indices[8] = 8;
+  const props = [];
+  for (const row of rows.slice(header + 1)) {
+    if (!row[indices[6]]?.trim()) continue;
+    const p = Object.fromEntries(keys.map((key, i) => [key, row[indices[i]] || '']));
+    p.date = p.date.replace(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?$/, (_,y,m,d,h,min,sec) =>
+      y+'-'+m.padStart(2,'0')+'-'+d.padStart(2,'0')+' '+h.padStart(2,'0')+':'+min+':'+(sec || '00'));
+    props.push(p);
+  }
+  if (!props.length) throw new Error('CSVに物件URLのある行がありません。');
+  return props;
+}
+
+function importSheet(csv) {
+  const props = listingsFromCSV(csv);
+  // 保存に失敗した場合は以前の一覧を保持して、やり直せるようにする。
+  localStorage.setItem(LS_CACHE, JSON.stringify(props));
+  const maxDate = applyProps(props);
+  if (!localStorage.getItem(LS_SEEN_INIT)) {
+    localStorage.setItem(LS_SEEN_INIT, '1');
+    seenThreshold = maxDate;
+    render();
+  }
+  if (maxDate > (localStorage.getItem(LS_SEEN) || '')) localStorage.setItem(LS_SEEN, maxDate);
+  closeImport();
+}
+
+function sheetStatus(message) {
+  watchEl('import-status').textContent = message;
+  watchEl('last-run').textContent = message;
+}
+
+async function reloadSheet() {
+  const request = ++sheetRequest;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 8000);
+  sheetStatus(allProps.length ? '保存済みの一覧を表示中。元シートを確認しています…' : '元シートを確認しています…');
+  try {
+    const res = await fetch(watchEl('sheet-csv').href, {credentials:'include', cache:'no-store', signal:ctrl.signal});
+    if (!res.ok) throw new Error();
+    const csv = await res.text();
+    if (request !== sheetRequest) return;
+    importSheet(csv);
+    sheetStatus('元シートから ' + allProps.length + ' 件を取得しました。');
+  } catch (_) {
+    if (request !== sheetRequest) return;
+    sheetStatus(allProps.length ? 'この端末の保存済み一覧です。元シートの取得には「引き継ぎ設定」からCSVを選択できます。' :
+      '元シートを自動で読み込めませんでした。閲覧できるGoogleアカウントで下のリンクを開いてください。');
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+watchEl('import-file').addEventListener('change', async event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  const request = ++sheetRequest;
+  try {
+    const csv = await file.text();
+    if (request !== sheetRequest) return;
+    importSheet(csv);
+    sheetStatus('CSVから ' + allProps.length + ' 件を引き継ぎました。');
+  } catch (err) {
+    if (request === sheetRequest) sheetStatus('読み込みに失敗しました。' + (err.message || 'CSVを確認してください。'));
+  } finally {
+    event.target.value = '';
+  }
+});
+
 function saveConfig() {
   const url = document.getElementById('watch-cfg-url').value.trim();
   const tok = document.getElementById('watch-cfg-token').value.trim();
@@ -457,5 +555,5 @@ document.getElementById('watch-list').addEventListener('click', event => {
   const button = event.target.closest('[data-address]');
   if (button) compareAddress(button.dataset.address);
 });
-return {init, render, requestScrape, enablePush, saveConfig, resetConfig, refreshOnResume, reload: () => loadProps(allProps.length > 0)};
+return {init, render, openImport, closeImport, requestScrape, enablePush, saveConfig, resetConfig, refreshOnResume, reload: () => gasUrl && token ? loadProps(allProps.length > 0) : reloadSheet()};
 })();

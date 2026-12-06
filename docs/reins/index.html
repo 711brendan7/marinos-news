@@ -225,7 +225,8 @@
       <h2>物件ウォッチ</h2>
       <span class="count" id="watch-updating" style="display:none">更新中…</span>
       <button class="scrape-btn" id="watch-scrape-btn" onclick="Watch.requestScrape()">今すぐ巡回</button>
-      <button class="refresh-btn" onclick="Watch.reload()">更新</button>
+      <button class="refresh-btn" id="watch-refresh" onclick="Watch.reload()">更新</button>
+      <button class="refresh-btn" id="watch-import-options" onclick="Watch.openImport()" hidden>引き継ぎ設定</button>
       <button class="refresh-btn" id="watch-push-btn" onclick="Watch.enablePush()" style="display:none;background:#8e8e93">🔔通知</button>
     </div>
     <div id="watch-scrape-status" style="display:none"></div>
@@ -242,14 +243,20 @@
 </div>
 
 <div id="watch-setup-view">
-  <header><h1>物件ウォッチ セットアップ</h1></header>
+  <header><h1>物件ウォッチの引き継ぎ</h1></header>
   <div id="watch-setup-form">
-    <p>この端末で物件ウォッチに使う接続情報を入力してください。</p>
+    <p id="watch-import-status" role="status"></p>
+    <button type="button" id="watch-back" onclick="Watch.closeImport()" hidden>保存済みの一覧を見る</button>
+    <p>元の「物件情報」シートをCSVで保存し、この端末に読み込めます。</p>
+    <p><a id="watch-sheet-csv" href="https://docs.google.com/spreadsheets/d/1luaTrRO6D-AcqPu4u9JM1vrOVOdtatldOZEK7SfP3nQ/export?format=csv&amp;gid=241260705" target="_blank" rel="noopener noreferrer">① 元シートのCSVを保存</a></p>
+    <label for="watch-import-file">② 保存したCSVを選択</label>
+    <input type="file" id="watch-import-file" accept=".csv,text/csv">
+    <details style="margin-top:24px"><summary>自動巡回・通知の接続設定</summary>
     <label for="watch-cfg-url">物件ウォッチの接続URL</label>
     <input type="url" id="watch-cfg-url" placeholder="https://script.google.com/macros/s/..." autocomplete="off" autocorrect="off" spellcheck="false">
     <label for="watch-cfg-token">物件ウォッチのトークン</label>
-    <input type="password" id="watch-cfg-token" placeholder="Code.gs に設定したトークン">
-    <button onclick="Watch.saveConfig()">保存して開始</button>
+    <input type="password" id="watch-cfg-token" placeholder="物件ウォッチの SECRET_TOKEN">
+    <button onclick="Watch.saveConfig()">保存して開始</button></details>
   </div>
 </div>
 
@@ -260,7 +267,7 @@
 </dialog>
 <dialog id="valuation" aria-labelledby="value-title"><form></form></dialog>
 <script src="workspace.js"></script>
-<script src="watch.js"></script>
+<script src="watch.js?v=2"></script>
 <script src="appraisal.js?v=3"></script>
 <script>
 // ── 設定 ───────────────────────────────────────────────
