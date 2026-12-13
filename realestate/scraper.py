@@ -449,7 +449,7 @@ def clean_html(html, max_chars=6000):
 
 # ── Anthropic API による解析 ──────────────────────────────────
 
-_anthropic_client: Optional[anthropic.Anthropic] = None
+_anthropic_client: Optional["anthropic.Anthropic"] = None
 
 def claude_generate(prompt):
     msg = _anthropic_client.messages.create(
@@ -714,7 +714,7 @@ async def main():
     if not companies:
         print(f"⚠️  '{INPUT_SHEET}' シートに会社データがありません")
         print("   A列: 会社名、B列: URL の形式で入力してください")
-        sys.exit(0)
+        sys.exit(1)
     print(f"📋 {len(companies)} 社を巡回します\n")
 
     existing = get_existing_properties(gc)
@@ -738,11 +738,12 @@ async def main():
     print(f"\n{'─'*40}")
     if all_new_props:
         # 追記が失敗したら通知しない（シート未記録のまま通知すると、次回も同じ物件を
-        # 新着として検知して二重通知になる）。ここで落とさず巡回記録まで進める。
+        # 新着として検知して二重通知になる）。未保存の件数で最終巡回を更新しない。
         try:
             append_properties(gc, all_new_props)
         except Exception as e:
             print(f"⚠️  シート追記に失敗（LINE通知も見送り・次回再検知）: {e}")
+            raise
         else:
             print(f"✅ {len(all_new_props)} 件の新規物件を '{OUTPUT_SHEET}' シートに追記しました")
             for i in range(0, len(all_new_props), 20):
@@ -762,6 +763,7 @@ async def main():
         record_last_run(gc, len(all_new_props), len(all_changed), FETCH_FAILURES)
     except Exception as e:
         print(f"⚠️  最終巡回日時の記録に失敗: {e}")
+        raise
 
     print(f"{'─'*40}")
     print(f"完了: {datetime.now().strftime('%Y/%m/%d %H:%M:%S')}")

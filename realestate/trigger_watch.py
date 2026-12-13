@@ -48,6 +48,27 @@ def scraper_running():
     return bool(r.stdout.strip())
 
 
+def failure_reason(output):
+    # 制御シートには例外本文や認証情報を出さず、対処先が分かる分類だけを返す。
+    for marker, reason in (
+        ("ネットワークに接続できない", "ネットワーク未接続"),
+        ("設定が不足しています", "設定・認証ファイル不足"),
+        ("シートに会社データがありません", "会社リストを確認"),
+        ("シート追記に失敗", "物件の保存失敗"),
+        ("最終巡回日時の記録に失敗", "巡回結果の保存失敗"),
+        ("ModuleNotFoundError", "必要なライブラリ不足"),
+        ("ImportError", "ライブラリの読み込み失敗"),
+        ("SyntaxError", "Python構文エラー"),
+        ("RefreshError", "Google認証失敗"),
+        ("PermissionError", "アクセス権限不足"),
+        ("APIError: [429]", "Google APIの利用制限"),
+        ("gspread.exceptions.", "シートへのアクセス失敗"),
+    ):
+        if marker in output:
+            return reason
+    return "実行エラー・巡回ログを確認"
+
+
 def main():
     # 多重起動防止: 前回の監視がまだ実行中(=巡回中)なら即終了
     lf = open(LOCK, "w")
@@ -80,9 +101,9 @@ def main():
             # 失敗を「完了 新規0件」と見せない。原因を追えるよう出力の末尾を残す。
             print(f"--- 手動巡回失敗 {datetime.now():%Y/%m/%d %H:%M} (exit {result.returncode})")
             print((out + result.stderr)[-3000:])
-            reason = "ネットワーク未接続" if "ネットワークに接続できない" in out else "エラー"
+            reason = failure_reason(out + result.stderr)
             sh.update_acell("B3", str(requested))
-            sh.update_acell("B2", f"⚠️ 巡回失敗（{reason}・{now}）もう一度お試しください")
+            sh.update_acell("B2", f"⚠️ 巡回失敗（{reason}・{now}）")
             return
         mnew = re.search(r"✅ (\d+) 件の新規物件を", out)
         mchg = re.search(r"💰 (\d+) 件の価格変更を", out)
