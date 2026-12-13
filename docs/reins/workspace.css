@@ -50,3 +50,7 @@ main .head-row { align-items:center; flex-wrap:wrap; }
 .watch-sale select { font:inherit; min-height:38px; max-width:100%; padding:4px 8px; background:#f5f9f7; color:var(--ink); border:1px solid var(--line); border-radius:7px; }
 .value-pending { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
 .value-pending span { margin:0; }
+:is(#last-run,#watch-last-run,#scrape-status,#watch-scrape-status).warn {
+  color:#832a0f; background:#fff2de; border:1px solid #edbd88;
+  padding:8px 10px; line-height:1.55; overflow-wrap:anywhere;
+}

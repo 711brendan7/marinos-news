@@ -230,106 +230,18 @@ function resetConfig() {
   init();
 }
 
-// ── 最終巡回日時の表示 ──────────────────────────────────
-// 新着ゼロでも常に画面上部に出す。取得失敗を含む結果は警告色にする。
-function showLastRun(data) {
-  const el = document.getElementById('watch-last-run');
-  if (!data || !data.lastRun) {
-    el.textContent = '🕒 最終巡回 —（未取得）';
-    el.classList.remove('warn');
-    return;
-  }
-  el.textContent = `🕒 最終巡回 ${data.lastRun}` + (data.lastResult ? `（${data.lastResult}）` : '');
-  el.classList.toggle('warn', /[⚠]|失敗/.test(data.lastResult || ''));
+// 既存のホーム画面が古い共通ファイルを保持していても一覧表示は継続する。
+function compatibilityNotice() {
+  const el=watchEl('last-run');
+  el.textContent='画面の更新が必要です。一度閉じて開き直してください。';
+  el.classList.add('warn');
 }
-function showLastRunFromCache() {
-  try { showLastRun(JSON.parse(localStorage.getItem(LS_LASTRUN) || 'null')); }
-  catch (_) { showLastRun(null); }
-}
-// GAS は混雑時に 404 や数十秒の遅延を返す。ここで黙って失敗すると
-// キャッシュの古い日時が残り続けるので、一覧取得と同じく引き直す。
-async function fetchLastRun() {
-  const qs = new URLSearchParams({ token, action: 'scrapeStatus' }).toString();
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 25000);
-    try {
-      const res = await fetch(`${gasUrl}?${qs}`,
-        { redirect: 'follow', cache: 'no-store', signal: ctrl.signal });
-      clearTimeout(timer);
-      if (res.ok) {
-        const data = await res.json();
-        if (data && data.lastRun) {
-          showLastRun(data);
-          try {
-            localStorage.setItem(LS_LASTRUN,
-              JSON.stringify({ lastRun: data.lastRun, lastResult: data.lastResult }));
-          } catch (_) { /* 容量超過時は諦める */ }
-          return;
-        }
-        if (data && data.error) { showLastRun(null); return; }  // トークン不一致など
-      }
-    } catch (_) {
-      clearTimeout(timer);
-    }
-    if (attempt < 3) await new Promise(r => setTimeout(r, 2000));
-  }
-  // 3回とも取れなかった。キャッシュの日時を出したままだと最新と区別がつかないので明示する。
-  const el = document.getElementById('watch-last-run');
-  if (el && el.textContent && !el.textContent.includes('更新できず')) {
-    el.textContent += '（更新できず）';
-    el.classList.add('warn');
-  }
-}
-
-// ── 手動巡回トリガー ────────────────────────────────────
-let scrapePollTimer = null;
-
-function setScrapeStatus(msg) {
-  const el = document.getElementById('watch-scrape-status');
-  el.style.display = 'block';
-  el.textContent = msg;
-}
-
-async function requestScrape() {
-  const btn = document.getElementById('watch-scrape-btn');
-  btn.disabled = true;
-  setScrapeStatus('🕐 巡回をリクエスト中…');
-  try {
-    const qs = new URLSearchParams({ token, action: 'requestScrape' }).toString();
-    const res = await fetch(`${gasUrl}?${qs}`, { redirect: 'follow' });
-    const data = await res.json();
-    if (data.error) throw new Error(data.error);
-    setScrapeStatus('🏃 巡回を開始しました。完了までお待ちください（1〜3分）…');
-    pollScrapeStatus(0);
-  } catch (e) {
-    setScrapeStatus('⚠️ 巡回リクエストに失敗しました: ' + (e.message || e));
-    btn.disabled = false;
-  }
-}
-
-async function pollScrapeStatus(tries) {
-  if (scrapePollTimer) clearTimeout(scrapePollTimer);
-  if (tries > 90) {  // 約6分でタイムアウト
-    setScrapeStatus('⏱️ 時間がかかっています。しばらくして「更新」を押してください。');
-    document.getElementById('watch-scrape-btn').disabled = false;
-    return;
-  }
-  try {
-    const qs = new URLSearchParams({ token, action: 'scrapeStatus' }).toString();
-    const res = await fetch(`${gasUrl}?${qs}`, { redirect: 'follow' });
-    const data = await res.json();
-    if (data.status) setScrapeStatus(data.status);
-    // 処理済み（pending=false）なら終了。✅ なら一覧を更新、⚠️（失敗）なら状態を出したまま再押下可に
-    if (!data.pending && /[✅⚠]/.test(data.status || '')) {
-      document.getElementById('watch-scrape-btn').disabled = false;
-      fetchLastRun();
-      if (/✅/.test(data.status)) await loadProps(allProps.length > 0);
-      return;
-    }
-  } catch (_) { /* 一時的なエラーは無視して継続 */ }
-  scrapePollTimer = setTimeout(() => pollScrapeStatus(tries + 1), 4000);
-}
+const patrol = typeof createPatrol!=='function'
+  ? {request:compatibilityNotice,refresh:compatibilityNotice,cache:compatibilityNotice,listState:compatibilityNotice}
+  : createPatrol('watch-', LS_LASTRUN, () => ({gasUrl,token}), () => loadProps(allProps.length > 0));
+const requestScrape = patrol.request;
+const fetchLastRun = patrol.refresh;
+const showLastRunFromCache = patrol.cache;
 
 // 物件配列を描画に反映する。起動直後のキャッシュ描画と本体の描画で同じ経路を通す。
 // 戻り値は取得日時の最大値（既読化の判定に使う）。
@@ -354,7 +266,10 @@ function renderFromCache() {
   } catch (_) { return false; }
 }
 
+let listRevision=0;
 async function loadProps(keepView) {
+  const current=++listRevision;
+  if (keepView) patrol.listState('保存済みの一覧を表示中。更新を確認しています');
   if (keepView) {
     document.getElementById('watch-updating').style.display = 'inline';
   } else {
@@ -374,15 +289,15 @@ async function loadProps(keepView) {
   // 遅い応答を待ち続けるより引き直した方が速いので、1回あたり25秒で見切って3回試す。
   let timer = null;
   try {
-    const qs  = new URLSearchParams({ token, action: 'list' }).toString();
+    const qs  = new URLSearchParams({ token, action: 'list', t: String(Date.now()) }).toString();
     let res;
     for (let attempt = 1; ; attempt++) {
       const ctrl = new AbortController();
       timer = setTimeout(() => ctrl.abort(), 25000);
       try {
-        res = await fetch(`${gasUrl}?${qs}`, { redirect: 'follow', signal: ctrl.signal });
-        clearTimeout(timer);
+        res = await fetch(`${gasUrl}?${qs}`, { redirect: 'follow', cache:'no-store', signal: ctrl.signal });
         if (res.status !== 404 || attempt >= 3) break;
+        clearTimeout(timer);
       } catch (e) {
         clearTimeout(timer);
         if (attempt >= 3) throw e;
@@ -392,11 +307,13 @@ async function loadProps(keepView) {
     lastDiag = `URL: ${gasUrl}\nHTTP: ${res.status} ${res.redirected ? '(redirected→' + res.url.slice(0, 60) + '…)' : ''}`;
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const text = await res.text();
-    lastDiag += `\n応答先頭: ${text.slice(0, 160)}`;
+    clearTimeout(timer);
+    if (current!==listRevision) return;
     let data;
     try { data = JSON.parse(text); }
     catch(_) { throw new Error('JSONではない応答: ' + text.slice(0, 120)); }
     if (data.error) {
+      if (keepView) patrol.listState('保存済みの一覧です。接続設定を確認してください');
       showError('サーバーがエラーを返しました: ' + data.error,
         data.error === 'Unauthorized' ? 'SECRET_TOKEN が一致していません。' : '');
       return;
@@ -409,6 +326,7 @@ async function loadProps(keepView) {
       showError('URL が正しくないようです。', hint);
       return;
     }
+    if (allProps.length && !data.properties.some(p => p && p.url)) throw new Error('有効な物件がありません');
     const maxDate = applyProps(data.properties);
     // 初回のみ: 既存を全て「既読」にして、以降に増えた物件だけNEWにする
     if (!localStorage.getItem(LS_SEEN_INIT)) {
@@ -423,11 +341,13 @@ async function loadProps(keepView) {
     if (maxDate && maxDate > (localStorage.getItem(LS_SEEN) || '')) {
       localStorage.setItem(LS_SEEN, maxDate);
     }
+    patrol.listState('');
     fetchLastRun();
   } catch(e) {
-    console.error(e);
+    if (current!==listRevision) return;
     // キャッシュで中身が出ているときは、更新の失敗で画面を消さない
     if (keepView) {
+      patrol.listState('一覧を更新できませんでした。保存済みの内容です');
       const u = document.getElementById('watch-updating');
       u.textContent = '更新できませんでした';
       setTimeout(() => { u.style.display = 'none'; u.textContent = '更新中…'; }, 4000);
@@ -440,7 +360,7 @@ async function loadProps(keepView) {
     }
   } finally {
     clearTimeout(timer);
-    document.getElementById('watch-spinner').style.display = 'none';
+    if (current===listRevision) document.getElementById('watch-spinner').style.display = 'none';
   }
 }
 
@@ -643,9 +563,10 @@ function escapeAttr(s) { return escapeHtml(s); }
 // 最新を取り直し、バッジも消す。短時間の切り替えで GAS を叩きすぎないよう 30 秒は空ける。
 let lastResumeLoad = Date.now();
 function refreshOnResume() {
-  if (document.getElementById('source-watch').hidden || document.visibilityState !== 'visible' || !gasUrl || !token) return;
+  if (document.getElementById('source-watch').hidden || document.visibilityState !== 'visible') return;
   if (Date.now() - lastResumeLoad < 30000) return;
   lastResumeLoad = Date.now();
+  if (!gasUrl || !token) return reloadSheet();
   fetchLastRun();
   loadProps(true);
   initPush();
