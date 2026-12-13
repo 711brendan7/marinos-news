@@ -2,7 +2,7 @@
 // 役割は「push通知を受けてアプリアイコンにバッジを立てる」ことだけ（オフラインキャッシュ等は行わない）。
 // スコープを /reins/ 配下に閉じてあるので、同じリポジトリの他アプリ（物件ウォッチ等）の
 // 登録を奪わない＝アプリごとに独立したバッジになる。
-const SW_VERSION = 'reins-sw-2';
+const SW_VERSION = 'reins-sw-3';
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
@@ -88,7 +88,24 @@ self.addEventListener('pushsubscriptionchange', (event) => {
 // 古いHTMLを掴んだままになることがあり、修正を入れても端末に届かない。
 // 取れなかったときだけ前回のページを返す（機内モード等のフォールバック）。
 self.addEventListener('fetch', (event) => {
-  if (event.request.mode !== 'navigate') return;
+  // 画面本体だけ更新され、古い一覧処理が残るのを防ぐ。データAPIは扱わない。
+  const request = event.request;
+  if (request.mode !== 'navigate') {
+    if (request.method !== 'GET' || !['script','style'].includes(request.destination)) return;
+    const scope = new URL(self.registration.scope);
+    const url = new URL(request.url);
+    if (url.origin !== scope.origin || !url.pathname.startsWith(scope.pathname)) return;
+    const asset = url.pathname.slice(scope.pathname.length);
+    if (!['workspace.js','workspace.css','watch.js','watch-search.js','appraisal.js'].includes(asset)) return;
+    event.respondWith((async () => {
+      try {
+        const res=await fetch(request, {cache:'no-cache'});
+        if (res.ok || res.status<500) return res;
+      } catch (_) {}
+      return fetch(request, {cache:'force-cache'});
+    })());
+    return;
+  }
   event.respondWith((async () => {
     try {
       const res = await fetch(event.request, { cache: 'no-store' });

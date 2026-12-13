@@ -58,3 +58,26 @@ test('partial results and cache warning survive a status refresh',async()=>{
   patrol.listState('');
   assert.equal(run.classList.warn,false);
 });
+test('revalidate the workspace, bypass data requests and use offline fallback',async()=>{
+  const calls=[],events={};
+  const scope='https://example.invalid/portal/';
+  const self={registration:{scope},addEventListener(name,fn){events[name]=fn}};
+  vm.runInNewContext(fs.readFileSync(__dirname+'/../docs/reins/sw.js','utf8'),{
+    self,URL,fetch:async (r,opts)=>{
+      calls.push(opts.cache);
+      if(opts.cache==='no-cache') throw Error('offline');
+      return {ok:true};
+    }
+  });
+  const visit=async(url,destination)=>{
+    let task;
+    events.fetch({request:{url,destination,method:'GET',mode:'cors'},respondWith(p){task=p}});
+    return task;
+  };
+  await visit(scope+'data','');
+  await visit('https://different.invalid/portal/workspace.js','script');
+  await visit('https://example.invalid/other/watch.js','script');
+  assert.deepEqual(calls,[]);
+  assert.ok((await visit(scope+'watch.js?v=4','script')).ok);
+  assert.deepEqual(calls,['no-cache','force-cache']);
+});
