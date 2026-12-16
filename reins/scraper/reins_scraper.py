@@ -1347,6 +1347,7 @@ async def download_phase(page, context, all_properties, condition):
     download_new_only = os.getenv("REINS_DOWNLOAD_NEW_ONLY", "").strip() == "1"
     known_sent = set(cache.get(f"_sheet_sent_{condition}", [])) if download_new_only else set()
 
+    known_sent.difference_update(cache.get(f"_retry_files_{condition}", []))
     if cache_key_folder in cache:
         folder_id  = cache[cache_key_folder]["id"]
         folder_url = cache[cache_key_folder]["url"]
@@ -1513,9 +1514,9 @@ async def download_phase(page, context, all_properties, condition):
                     shogo_str = f" 商号:{prop.get('shogo')}" if prop.get("shogo") else ""
                     print(f"{file_type} → Drive ✓{shogo_str}")
                 else:
-                    # アップロード失敗: シート追記も sent 登録もせず次回再試行させる
+                    # 図面のみ次回再試行。物件情報は今回保存する
                     prop["_upload_failed"] = True
-                    print("⚠️  アップロード失敗（シート追記を保留・次回再試行）")
+                    print("⚠️  アップロード失敗（図面のみ再試行）")
                 try:
                     os.remove(file_path)
                 except OSError:
@@ -1586,9 +1587,26 @@ def send_to_sheets(all_properties, condition):
     def clean(p):
         return {k: v for k, v in p.items() if not k.startswith("_")}
 
-    # アップロード失敗物件(_upload_failed)は sent 登録も追記もせず次回に持ち越す
-    new_props = [p for p in all_properties
-                 if p.get("reinsNo") not in sent_set and not p.get("_upload_failed")]
+    # 図面と物件の保存を分離し、新規のみDLモードでも図面を後から補完する。
+    key = f"_retry_files_{condition}"
+    pending = set(cache.get(key, []))
+    unique = {}
+    for prop in all_properties:
+        no = prop.get("reinsNo")
+        if not no:
+            raise ValueError("物件番号がありません")
+        if not prop.get("fetchedAt"):
+            prop["fetchedAt"] = datetime.now().strftime("%Y/%m/%d %H:%M")
+        if no not in unique or prop.get("driveUrl"):
+            unique[no] = prop
+        if prop.get("_upload_failed"):
+            pending.add(no)
+    all_properties = list(unique.values())
+    pending.difference_update(p["reinsNo"] for p in all_properties if p.get("driveUrl") and p["reinsNo"] not in sent_set)
+    cache[key] = sorted(pending)
+    save_cache(cache)
+    new_props = [p for p in all_properties if p["reinsNo"] not in sent_set]
+    print(f"一覧{len(all_properties)}件、新規候補{len(new_props)}件、図面保留{len(pending)}件")
 
     if existing_url and new_props:
         # ── 既存スプレッドシートに追記 ──────────────────────────
@@ -1678,6 +1696,11 @@ def _update_existing_props(fresh_updates, listed_by_type, complete_types, known_
         "listedByType": listed,
     })
     if data.get("status") == "ok":
+        key = f"_retry_files_{CONDITION}"
+        restored = {u["reinsNo"] for u in updates if u.get("driveUrl")}
+        if restored.intersection(cache.get(key, [])):
+            cache[key] = sorted(set(cache[key]) - restored)
+            save_cache(cache)
         print(f"✅ 更新完了: 価格{data.get('priceChanged', 0)}件 / "
               f"状況{data.get('statusChanged', 0)}件 / 掲載順{data.get('orderSet', 0)}件 / "
               f"図面リンク後埋め{data.get('linkFilled', 0)}件 / "
@@ -1801,10 +1824,13 @@ async def main():
 
     print(f"\n🏠 合計 {len(all_properties)} 件取得")
     if len(all_properties) == 0:
-        print("⚠️  物件が取得できませんでした。debug_*.png を確認してください。")
-        return
+        record_last_run(f"{CONDITION} 取得未確認（一覧0件）")
+        raise RuntimeError("一覧0件のため新着判定不能")
     # 新規物件は追記（掲載順つき）
     sheet_url, new_props = send_to_sheets(all_properties, CONDITION)
+    if GAS_URL and not sheet_url:
+        record_last_run(f"{CONDITION} 保存失敗")
+        raise RuntimeError("シート保存失敗")
     cache = load_cache()
 
     # 既知物件は価格・取引状況・掲載順を更新（追記対象=新規は除く）。
@@ -1868,7 +1894,8 @@ async def main():
         send_line_notify(f"✅ REINS確認完了（新着なし）\n📊 シート: {sheet_url}")
 
     # 新着が無くても「いつ巡回したか」を残す（PWAの「最終巡回」表示用）
-    record_last_run(f"{CONDITION} 新規{len(new_props)}件")
+    pending_count = len(cache.get(f"_retry_files_{CONDITION}", []))
+    record_last_run(f"{CONDITION} 新規{len(new_props)}件 / 一覧{len(fresh_updates)}件 / 図面保留{pending_count}件")
 
 
 if __name__ == "__main__":
