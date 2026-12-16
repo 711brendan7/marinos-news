@@ -378,7 +378,15 @@ async def fetch_html(url, timeout=20, count_failure=True):
     global FETCH_FAILURES
     try:
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers=HTTP_HEADERS) as client:
-            resp = await client.get(url)
+            try:
+                resp = await client.get(url)
+            except (httpx.ReadTimeout, httpx.ConnectTimeout):
+                await asyncio.sleep(2)
+                resp = await client.get(url)
+            else:
+                if resp.status_code in (502, 503, 504) and "retry-after" not in resp.headers:
+                    await asyncio.sleep(3)
+                    resp = await client.get(url)
             resp.raise_for_status()
             return resp.text
     except Exception as e:
@@ -572,7 +580,13 @@ async def fetch_with_fallback(url):
 async def scrape_company_parser(company_name, homepage_url, existing, discover):
     """会社別パーサーで抽出（API不使用）。新規と価格変更を検知する。"""
     print(f"  🔍 {company_name}（パーサー / API不使用）: {homepage_url}")
+    global FETCH_FAILURES
+    before = FETCH_FAILURES
     items = await discover(homepage_url, fetch_html)
+    if not items and company_name in ("三井のリハウス", "ドリームプランニング", "マルフジ住宅"):
+        if FETCH_FAILURES == before:
+            FETCH_FAILURES += 1
+            print(f"⚠️ {company_name}: 一覧0件・抽出未確認 {homepage_url}")
     new_props, changed_props = [], []
     seen_in_run = set()
     for it in items:
