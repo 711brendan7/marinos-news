@@ -13,7 +13,7 @@ import sys
 import time
 from datetime import datetime
 from typing import Optional
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 import gspread
 import httpx
@@ -235,6 +235,10 @@ def record_last_run(gc, new_count, changed_count, failed_count=0):
     # 取得できなかった件数も残す。「本当に新着ゼロ」と「取れていない」を区別するため。
     if failed_count:
         summary += f" ⚠️取得失敗{failed_count}件"
+        if FETCH_ISSUES:
+            summary += " " + "、".join(
+                f"{host} {reason}×{count}" for (host, reason), count in FETCH_ISSUES.items()
+            )
     sh.update(values=[["最終巡回日時", now], ["最終巡回結果", summary]],
               range_name="A4:B5", value_input_option="USER_ENTERED")
 
@@ -352,6 +356,15 @@ def _price_num(s):
 # 取得に失敗した回数。「本当に新着ゼロ」と「そもそも取れていない」を
 # 巡回結果から区別するために数える（ネットワーク不通の検知用）。
 FETCH_FAILURES = 0
+FETCH_ISSUES = {}
+
+
+def record_fetch_issue(url, reason):
+    """制御シートにはドメインと原因だけを残し、URLのパラメータは記録しない。"""
+    global FETCH_FAILURES
+    FETCH_FAILURES += 1
+    key = (urlsplit(url).hostname or "不明", reason)
+    FETCH_ISSUES[key] = FETCH_ISSUES.get(key, 0) + 1
 
 # 巡回対象のエリア。検索条件つきのURLでも、サイト側が「おすすめ」「新着」として
 # 全国の物件を同じページに載せることがあり（smtrc.jp）、そのまま取り込むと
@@ -384,9 +397,12 @@ async def fetch_html(url, timeout=20, count_failure=True):
                 await asyncio.sleep(2)
                 resp = await client.get(url)
             else:
-                if resp.status_code in (502, 503, 504) and "retry-after" not in resp.headers:
-                    await asyncio.sleep(3)
-                    resp = await client.get(url)
+                if resp.status_code in (502, 503, 504):
+                    # 長時間待機や日時指定は再試行せず、他社の巡回を優先する。
+                    wait = resp.headers.get("retry-after", "3").strip()
+                    if re.fullmatch(r"[0-9]{1,2}", wait) and int(wait) <= 15:
+                        await asyncio.sleep(max(3, int(wait)))
+                        resp = await client.get(url)
             resp.raise_for_status()
             return resp.text
     except Exception as e:
@@ -398,7 +414,9 @@ async def fetch_html(url, timeout=20, count_failure=True):
             if html:
                 return html
         if count_failure:
-            FETCH_FAILURES += 1
+            reason = (f"HTTP {e.response.status_code}" if isinstance(e, httpx.HTTPStatusError)
+                      else type(e).__name__)
+            record_fetch_issue(url, reason)
         print(f"    ⚠️  fetch失敗 {url}: {e}")
         return None
 
@@ -424,7 +442,7 @@ async def fetch_html_playwright(url, timeout=20000, count_failure=True):
             return html
     except Exception as e:
         if count_failure:
-            FETCH_FAILURES += 1
+            record_fetch_issue(url, type(e).__name__)
         print(f"    ⚠️  Playwright取得失敗 {url}: {e}")
         return None
 
@@ -583,10 +601,13 @@ async def scrape_company_parser(company_name, homepage_url, existing, discover):
     global FETCH_FAILURES
     before = FETCH_FAILURES
     items = await discover(homepage_url, fetch_html)
-    if not items and company_name in ("三井のリハウス", "ドリームプランニング", "マルフジ住宅"):
-        if FETCH_FAILURES == before:
-            FETCH_FAILURES += 1
-            print(f"⚠️ {company_name}: 一覧0件・抽出未確認 {homepage_url}")
+    if isinstance(items, parsers.ConfirmedEmpty):
+        print(f"    {company_name}: サイトで該当0件を確認")
+        return [], []
+    if not items and FETCH_FAILURES == before and company_name in (
+            "三井のリハウス", "ドリームプランニング", "マルフジ住宅", "三協ハウジング"):
+        record_fetch_issue(homepage_url, "一覧抽出未確認")
+        print(f"⚠️ {company_name}: 一覧0件・抽出未確認 {homepage_url}")
     new_props, changed_props = [], []
     seen_in_run = set()
     for it in items:
@@ -694,7 +715,9 @@ async def scrape_company(company_name, homepage_url, existing):
 # ── エントリポイント ──────────────────────────────────────────
 
 async def main():
-    global _anthropic_client
+    global _anthropic_client, FETCH_FAILURES
+    FETCH_FAILURES = 0
+    FETCH_ISSUES.clear()
     missing = []
     if not SPREADSHEET_ID:
         missing.append("SPREADSHEET_ID")
@@ -736,6 +759,7 @@ async def main():
 
     all_new_props, all_changed, updated_titles = [], [], []
     for company_name, url in companies:
+        before = FETCH_FAILURES
         try:
             new, changed = await scrape_company(company_name, url, existing)
             kept = [p for p in new if in_target_area(p)]
@@ -746,6 +770,8 @@ async def main():
                 if in_target_area(change):
                     (updated_titles if change.get("title_update") else all_changed).append(change)
         except Exception as e:
+            if FETCH_FAILURES == before:
+                record_fetch_issue(url, type(e).__name__)
             print(f"    ⚠️  {company_name} でエラー（スキップ）: {e}")
         await asyncio.sleep(2)
 
