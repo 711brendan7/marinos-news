@@ -351,6 +351,10 @@ async def discover_livable(homepage_url, fetch):
     return out
 
 
+class ConfirmedEmpty(list):
+    """サイトが検索結果0件と明示。取得エラーの空リストとは区別する。"""
+
+
 async def discover_rehouse(homepage_url, fetch):
     """三井のリハウス: キーワード検索結果から /buy/*/bkdetail/*/ を収集（ページ送り対応）。"""
     base = homepage_url.split("&page=")[0]
@@ -360,6 +364,12 @@ async def discover_rehouse(homepage_url, fetch):
         html = await fetch(url)
         if not html:
             break
+        # 0件でも別地域のおすすめ物件が下部に表示される。
+        soup = BeautifulSoup(html, "html.parser")
+        empty = soup.select_one(".property-index-no-result-title")
+        if empty and "ご指定の条件に一致する物件は見つかりませんでした" in re.sub(
+                r"\s+", "", empty.get_text(strip=True)):
+            return out if out else ConfirmedEmpty()
         found = re.findall(r"/buy/[a-z_]+/bkdetail/[A-Z0-9]+/", html)
         new = 0
         for path in dict.fromkeys(found):
