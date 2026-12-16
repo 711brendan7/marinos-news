@@ -9,7 +9,7 @@ discovery 関数のみ修正すればよい。
 """
 
 import re
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 
@@ -260,7 +260,7 @@ async def discover_saito(homepage_url, fetch):
 
 
 async def discover_marufuji(homepage_url, fetch):
-    """マルフジ住宅: トップから miurahanto.com/detail/marufuji/*.html を収集。"""
+    """マルフジ住宅: 自社・旧掲載先の物件詳細を収集。"""
     html = await fetch(homepage_url)
     if not html:
         return []
@@ -268,7 +268,15 @@ async def discover_marufuji(homepage_url, fetch):
     out, seen = [], set()
     for a in soup.find_all("a", href=True):
         full = urljoin(homepage_url, a["href"])
-        if not re.search(r"miurahanto\.com/detail/marufuji/.+\.html$", full):
+        part = urlsplit(full)
+        host = (part.hostname or "").removeprefix("www.")
+        if part.scheme not in ("https", "http") or not (
+            (host == "miurahanto.com" and part.path.startswith("/detail/marufuji/"))
+            or (host == "tochi.marufuji.info" and part.path.startswith("/detail/"))
+        ) or not part.path.endswith(".html"):
+            continue
+        full = full.split("#")[0]
+        if not full:
             continue
         if full in seen:
             continue
@@ -352,7 +360,7 @@ async def discover_rehouse(homepage_url, fetch):
         html = await fetch(url)
         if not html:
             break
-        found = re.findall(r"/buy/[a-z]+/bkdetail/[A-Z0-9]+/", html)
+        found = re.findall(r"/buy/[a-z_]+/bkdetail/[A-Z0-9]+/", html)
         new = 0
         for path in dict.fromkeys(found):
             full = urljoin(url, path)
@@ -544,16 +552,20 @@ async def discover_dream(homepage_url, fetch):
     soup = BeautifulSoup(html,"html.parser")
     out, seen = [], set()
     for link in soup.select("a[href]"):
-        url = urljoin(homepage_url,link["href"]).split("#")[0]
-        title = _text(link)
+        url = urljoin(homepage_url,link["href"]).split("#")[0].split("?")[0]
+        if urlsplit(url).hostname != urlsplit(homepage_url).hostname:
+            continue
+        title = _text(link) or link.get("title", "").strip()
+        if not title and link.find("img"):
+            title = link.find("img").get("alt","").strip()
         if not re.search(r"/buy_list/page_\d+\.html$",url) or not title or title=="詳細はこちら" or url in seen:
             continue
         # 物件名と詳細リンクが同じURLを指す最小の物件カード内に限定する。
         for card in link.parents:
-            lines = list(card.stripped_strings)
+            lines = [re.sub(r"[：:]$", "", line).strip() for line in card.stripped_strings]
             if "所在地" not in lines or "販売価格" not in lines:
                 continue
-            links = {urljoin(homepage_url,a["href"]).split("#")[0] for a in card.select("a[href]")
+            links = {urljoin(homepage_url,a["href"]).split("#")[0].split("?")[0] for a in card.select("a[href]")
                      if re.search(r"page_\d+\.html",a["href"])}
             if links != {url}:
                 break
