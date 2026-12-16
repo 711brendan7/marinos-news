@@ -1,0 +1,76 @@
+"""公開サイトへ通信せずに巡回結果を検証する。"""
+import unittest
+from unittest.mock import AsyncMock, patch
+import httpx
+import parsers
+import scraper
+
+
+class RecoveryTests(unittest.IsolatedAsyncioTestCase):
+    url = "https://www.rehouse.co.jp/buy/keyword/?keyword=三浦市"
+    empty = ('<div class="property-index-no-result-title">'
+             '<span>ご指定の条件に一致する物件は</span>'
+             '<span>見つかりませんでした。</span></div>')
+
+    def setUp(self):
+        self.enterContext(patch.object(scraper, "FETCH_FAILURES", 0))
+        self.enterContext(patch.object(scraper, "FETCH_ISSUES", {}, create=True))
+
+    async def test_no_results_ignores_related_cards(self):
+        get = AsyncMock(return_value=self.empty + '<a href="/buy/kodate/bkdetail/ABC123/">他地域</a>')
+        rows = await parsers.discover_rehouse(self.url, get)
+        self.assertEqual(rows, [])
+        get.assert_awaited_once()
+
+    async def test_confirmed_zero_is_not_a_failure(self):
+        with patch.object(scraper, 'fetch_html', AsyncMock(return_value=self.empty)):
+            await scraper.scrape_company("三井のリハウス", self.url, {})
+        self.assertEqual(scraper.FETCH_FAILURES, 0)
+
+    async def test_unrecognized_response_is_not_success(self):
+        for name in ("三井のリハウス","三協ハウジング","マルフジ住宅","ドリームプランニング"):
+            with patch.object(scraper, 'fetch_html', AsyncMock(return_value="<html></html>")):
+                await scraper.scrape_company(name, self.url, {})
+        self.assertEqual(scraper.FETCH_FAILURES, 4)
+
+    async def test_access_denied_is_not_retried(self):
+        url = "https://www.dream-planning.co.jp/buy_list/"
+        get = AsyncMock(return_value=httpx.Response(403, request=httpx.Request('GET', url)))
+        with patch.object(httpx.AsyncClient, "get", get):
+            await scraper.scrape_company("ドリームプランニング",url,{})
+        get.assert_awaited_once()
+        self.assertEqual(scraper.FETCH_FAILURES, 1)
+        self.assertIn("403", str(scraper.FETCH_ISSUES))
+
+    async def test_short_retry_after_once(self):
+        url = 'https://tochi.marufuji.info/'
+        req = httpx.Request('GET', url)
+        get = AsyncMock(side_effect=[httpx.Response(503, headers={"Retry-After":"5"}, request=req),
+                                     httpx.Response(200, text="ok", request=req)])
+        with patch.object(httpx.AsyncClient, "get", get), patch("scraper.asyncio.sleep",new_callable=AsyncMock) as sleep:
+            self.assertEqual(await scraper.fetch_html(url), "ok")
+        sleep.assert_awaited_once_with(5)
+        self.assertEqual(scraper.FETCH_FAILURES, 0)
+
+    async def test_long_retry_after_waits_for_next_run(self):
+        url = 'https://tochi.marufuji.info/'
+        get = AsyncMock(return_value=httpx.Response(503, headers={"Retry-After":"3600"}, request=httpx.Request('GET', url)))
+        with patch.object(httpx.AsyncClient, "get", get):
+            self.assertIsNone(await scraper.fetch_html(url))
+        get.assert_awaited_once()
+        self.assertEqual(scraper.FETCH_FAILURES, 1)
+
+    async def test_second_page_no_results_keeps_real_first_page(self):
+        fetch = AsyncMock(side_effect=['<a href="/buy/s_kodate/bkdetail/ABC123/">戸建</a>', self.empty])
+        found = await parsers.discover_rehouse(self.url, fetch)
+        self.assertEqual([x['url'] for x in found], ['https://www.rehouse.co.jp/buy/s_kodate/bkdetail/ABC123/'])
+
+    async def test_failure_summary_omits_query(self):
+        from unittest.mock import Mock
+        gc = Mock()
+        scraper.record_fetch_issue(self.url, 'HTTP 503')
+        scraper.record_last_run(gc, 0, 0, 1)
+        update = gc.open_by_key.return_value.worksheet.return_value.update
+        summary = update.call_args.kwargs['values'][1][1]
+        self.assertIn('www.rehouse.co.jp HTTP 503', summary)
+        self.assertNotIn('keyword',summary)
