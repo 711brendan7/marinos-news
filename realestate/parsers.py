@@ -130,6 +130,7 @@ def parse_detail(html: str, url: str, hints: dict = None) -> dict:
     """詳細ページHTMLから物件情報を抽出。hints で discovery 側の補完値を渡せる。"""
     hints = hints or {}
     soup = BeautifulSoup(html, "html.parser")
+    rehouse_unit = url.startswith("https://www.rehouse.co.jp/buy/mansion/bkdetail/")
 
     fields = {}
     price_label_seen = False  # 価格欄はあるが値が「ご成約」「商談中」等で価格でないケースの検知用
@@ -140,6 +141,8 @@ def parse_detail(html: str, url: str, hints: dict = None) -> dict:
         cells = [c.get_text(" ", strip=True) for c in tr.find_all(["th", "td"])]
         cells = [c for c in cells if c]
         for i in range(0, len(cells) - 1, 2):
+            if rehouse_unit and cells[i] == "専有面積" and not fields.get("unit_area"):
+                fields["unit_area"] = norm_area(cells[i + 1])
             key = _label_key(cells[i])
             if key and key not in fields and _valid_value(key, cells[i + 1]):
                 fields[key] = cells[i + 1]
@@ -171,11 +174,15 @@ def parse_detail(html: str, url: str, hints: dict = None) -> dict:
 
     # 面積・間取り（建物面積を優先、無ければ土地面積）
     area = norm_area(fields.get("building_area", "")) or norm_area(fields.get("land_area", ""))
+    if fields.get("unit_area"):
+        area = "専有" + fields["unit_area"]
     layout = extract_layout(fields.get("layout", ""))
     area_layout = " / ".join(x for x in [area, layout] if x)
 
     # 所在地（テーブル → h1/h2 や本文から補完）
     address = fields.get("address", "").strip()
+    if rehouse_unit:
+        address = re.sub(r"\s+GoogleMaps$", "", address)
     if not address:
         for h in soup.find_all(["h1", "h2"]):
             address = extract_address(h.get_text(" ", strip=True))
@@ -184,6 +191,10 @@ def parse_detail(html: str, url: str, hints: dict = None) -> dict:
 
     # タイトル（種別＋所在地 を優先。無ければ h1、最後に所在地）
     title = hints.get("title_hint", "").strip()
+    if rehouse_unit and not title and address:
+        name = _text(soup.select_one('h1[class*="__building-name"]'))
+        if name and not name.startswith(("=", "+", "-", "@")):
+            title = name
     if not title:
         ptype = fields.get("type", "").replace(" ", "")
         if ptype and address:
