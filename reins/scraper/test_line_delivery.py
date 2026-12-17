@@ -17,7 +17,7 @@ class LineDelivery(unittest.TestCase):
         self.post = self.enterContext(patch('requests.post'))
         self.sleep = self.enterContext(patch('time.sleep'))
         tree = ast.parse(Path(__file__).with_name('reins_scraper.py').read_text(encoding='utf-8'))
-        names = {'_push_messages','_notify_new_props','send_line_notify','_drive_file_id'}
+        names = {'_push_messages','_notify_new_props','send_line_notify','_drive_file_id','record_last_run'}
         tree.body = [node for node in tree.body if getattr(node,'name','') in names]
         self.env = dict(requests=requests, uuid=uuid, time=time, LINE_TARGET='test',
                         LINE_CHANNEL_TOKEN='test', LINE_SEND_IMAGES=False,GAS_URL='')
@@ -78,6 +78,38 @@ class LineDelivery(unittest.TestCase):
         self.post.return_value=self.reply(400)
         self.push([{}]*6)
         self.post.assert_called_once()
+
+    def test_control_requires_explicit_success(self):
+        self.env.update(GAS_URL='mock', SCRAPE_DONE_TOKEN='private')
+        result = '三浦 LINE対象2件 受付不明'
+        for code, data in [(503, {}), (200, {'error': 'private'}), (200, []),
+                           (200, {'ok': 'false'}), (200, ValueError('private')),
+                           (200, {'ok': True})]:
+            with self.subTest(code=code, data=data), patch('requests.get') as get:
+                get.return_value.status_code = code
+                if isinstance(data, Exception):
+                    get.return_value.json.side_effect = data
+                else:
+                    get.return_value.json.return_value = data
+                with contextlib.redirect_stdout(io.StringIO()) as log:
+                    self.env['record_last_run'](result)
+                get.assert_called_once()
+                self.assertIn(result, log.getvalue())
+                self.assertNotIn('private', log.getvalue())
+                self.assertEqual('最終巡回を記録' in log.getvalue(), data == {'ok': True})
+                self.post.assert_not_called()
+
+    def test_control_no_resend_on_timeout_or_missing_url(self):
+        self.env.update(SCRAPE_DONE_TOKEN='private')
+        with patch('requests.get', side_effect=requests.Timeout('private')) as get:
+            for url in ['', 'mock']:
+                self.env['GAS_URL'] = url
+                self.env['record_last_run']('LINE対象1件 API受付済')
+            get.assert_called_once()
+        self.assertEqual(self.stdout.getvalue().count('LINE対象1件 API受付済'), 2)
+        self.assertNotIn('private', self.stdout.getvalue())
+        self.assertNotIn('最終巡回を記録', self.stdout.getvalue())
+        self.post.assert_not_called()
 
     def test_main_notification_and_summary(self):
         src = Path(__file__).with_name('reins_scraper.py').read_text(encoding='utf-8')
