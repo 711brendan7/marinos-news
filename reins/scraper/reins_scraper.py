@@ -86,14 +86,23 @@ def record_last_run(result_text):
     従来は trigger_watch.py（PWAの「今すぐ巡回」経由）でしか記録しておらず、
     launchd の定期巡回では最終巡回日時が更新されないままだった。"""
     if not GAS_URL:
+        print(f"⚠️ 制御シート記録なし（未設定）: {result_text}")
         return
     try:
-        requests.get(GAS_URL, params={
+        response = requests.get(GAS_URL, params={
             "action": "markScrape", "token": SCRAPE_DONE_TOKEN,
             "phase": "done", "result": result_text}, timeout=20)
+        if response.status_code != 200:
+            print(f"⚠️ 制御シート記録未確認 HTTP {response.status_code}: {result_text}")
+            return
+        data = response.json()
+        if not isinstance(data, dict) or data.get("ok") is not True or data.get("error"):
+            print(f"⚠️ 制御シート記録未確認（成功応答なし）: {result_text}")
+            return
         print(f"🕒 最終巡回を記録: {result_text}")
     except Exception as e:
-        print(f"⚠️  最終巡回日時の記録に失敗: {e}")
+        # 例外文はトークン付きURLを含み得る。送信結果だけは巡回ログに残す。
+        print(f"⚠️ 制御シート記録未確認 {type(e).__name__}: {result_text}")
 
 
 def send_web_push(new_count):
