@@ -8,6 +8,8 @@ import os
 import re
 import shutil
 import sys
+import time
+import uuid
 from datetime import datetime
 
 import requests
@@ -142,24 +144,7 @@ def send_web_push(new_count):
 
 
 def send_line_notify(message):
-    if not LINE_CHANNEL_TOKEN or not LINE_TARGET:
-        return
-    try:
-        requests.post(
-            "https://api.line.me/v2/bot/message/push",
-            headers={
-                "Authorization": f"Bearer {LINE_CHANNEL_TOKEN}",
-                "Content-Type": "application/json",
-            },
-            json={
-                "to": LINE_TARGET,
-                "messages": [{"type": "text", "text": message}],
-            },
-            timeout=10,
-        )
-        print("📱 LINE通知送信完了")
-    except Exception as e:
-        print(f"⚠️  LINE通知エラー: {e}")
+    return _push_messages([{"type": "text", "text": message}])
 
 
 def _walk_minutes(p):
@@ -248,21 +233,46 @@ def _image_ready(url):
 
 
 def _push_messages(messages):
-    """LINE push は1リクエスト最大5メッセージ。超える分は分割して送る。"""
-    for i in range(0, len(messages), 5):
-        chunk = messages[i:i + 5]
-        r = requests.post(
-            "https://api.line.me/v2/bot/message/push",
-            headers={
-                "Authorization": f"Bearer {LINE_CHANNEL_TOKEN}",
-                "Content-Type": "application/json",
-            },
-            json={"to": LINE_TARGET, "messages": chunk},
-            timeout=30,
-        )
-        # 200以外は黙って捨てず中身を出す（画像URL不正・メッセージ数超過の切り分け用）
-        if r.status_code != 200:
-            print(f"⚠️  LINE push 失敗 {r.status_code}: {r.text[:300]}")
+    """分割ごとに同じキーと内容で再試行。API受付と端末到達は区別する。"""
+    if not LINE_CHANNEL_TOKEN or not LINE_TARGET:
+        return "未送信（未設定）"
+    if not messages:
+        return "対象なし"
+    batches = (len(messages) + 4) // 5
+    for batch, offset in enumerate(range(0, len(messages), 5)):
+        headers = {
+            "Authorization": f"Bearer {LINE_CHANNEL_TOKEN}",
+            "Content-Type": "application/json",
+            "X-Line-Retry-Key": str(uuid.uuid4()),
+        }
+        payload = {"to": LINE_TARGET, "messages": messages[offset:offset + 5]}
+        for attempt in range(3):
+            if attempt:
+                time.sleep(2 ** attempt)
+            try:
+                response = requests.post(
+                    "https://api.line.me/v2/bot/message/push",
+                    headers=headers, json=payload, timeout=15, allow_redirects=False,
+                )
+            except (requests.Timeout, requests.ConnectionError) as exc:
+                reason = f"受付不明 {type(exc).__name__}"
+                if attempt < 2:
+                    continue
+            except requests.RequestException as exc:
+                reason = f"受付不明 {type(exc).__name__}"
+            else:
+                status = response.status_code
+                if status == 200 or (status == 409 and response.headers.get("x-line-accepted-request-id")):
+                    print(f"LINE API受付 {batch+1}/{batches} HTTP {status} 試行{attempt+1}回")
+                    break
+                if 500 <= status < 600 and attempt < 2:
+                    continue
+                reason = ("受付不明" if status >= 500 else "受付失敗") + f" HTTP {status}"
+            # 一覧が届かなかった場合、残りの図面だけを送らない。
+            result = f"{reason}（受付済{batch}/{batches}）"
+            print(f"⚠️ LINE {result}")
+            return result
+    return f"API受付済 {batches}/{batches}"
 
 
 def _drawing_image_messages(new_props):
@@ -290,7 +300,7 @@ def _drawing_image_messages(new_props):
 def _notify_new_props(new_props, sheet_url, condition, cache, walk_label=False,
                       tsubo_label=False):
     if not LINE_CHANNEL_TOKEN or not LINE_TARGET:
-        return
+        return "未送信（未設定）"
 
     folder_meta = cache.get(f"_folder_{condition}", {})
     folder_url  = folder_meta.get("url", "")
@@ -401,10 +411,10 @@ def _notify_new_props(new_props, sheet_url, condition, cache, walk_label=False,
                     "wrap": True,
                 })
             messages += images
-        _push_messages(messages)
-        print(f"📱 LINE通知送信完了（図面画像 {len(messages) - 1}枚）")
+        return _push_messages(messages)
     except Exception as e:
-        print(f"⚠️  LINE通知エラー: {e}")
+        print(f"⚠️  LINE通知エラー: {type(e).__name__}")
+        return f"受付不明 {type(e).__name__}"
 
 
 def load_cache():
@@ -1882,20 +1892,25 @@ async def main():
             print(f"💰 坪単価{tsubo_max:g}万円超のため通知除外: {dropped}件（シートには記録済み）")
 
     if notify_props and sheet_url:
-        _notify_new_props(notify_props, sheet_url, CONDITION, cache,
+        line_status = _notify_new_props(notify_props, sheet_url, CONDITION, cache,
                           walk_label=(walk_max is not None),
                           tsubo_label=(tsubo_max is not None))
-        send_web_push(len(notify_props))
+        try:
+            send_web_push(len(notify_props))
+        except Exception as exc:
+            print(f"Web Pushエラー: {type(exc).__name__}")
     elif os.getenv("REINS_NOTIFY_ONLY_NEW", "").strip() == "1":
         # 新着のみ通知モード（足立区）: 新規0件（または全件が徒歩超過で除外）のときは通知しない。
+        line_status = "条件で全件除外" if new_props else "新着なし・送信対象外"
         print("🔕 新着通知対象なし・新着のみ通知モードのため通知しません")
     else:
         sheet_url = sheet_url or cache.get(f"_spreadsheet_{CONDITION}", "")
-        send_line_notify(f"✅ REINS確認完了（新着なし）\n📊 シート: {sheet_url}")
+        line_status = send_line_notify(f"✅ REINS確認完了（新着なし）\n📊 シート: {sheet_url}")
 
     # 新着が無くても「いつ巡回したか」を残す（PWAの「最終巡回」表示用）
     pending_count = len(cache.get(f"_retry_files_{CONDITION}", []))
-    record_last_run(f"{CONDITION} 新規{len(new_props)}件 / 一覧{len(fresh_updates)}件 / 図面保留{pending_count}件")
+    record_last_run(f"{CONDITION} 新規{len(new_props)}件 / 一覧{len(fresh_updates)}件 / 図面保留{pending_count}件"
+                    f" / LINE対象{len(notify_props)}件 {line_status}")
 
 
 if __name__ == "__main__":
