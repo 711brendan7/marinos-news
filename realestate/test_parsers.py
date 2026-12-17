@@ -105,5 +105,38 @@ class TestParseDetailPrice(unittest.TestCase):
         self.assertEqual(parse_detail(html, "u")["price"], "")
 
 
+class TestRehouseMansion(unittest.TestCase):
+    url = "https://www.rehouse.co.jp/buy/mansion/bkdetail/TEST/"
+    html = """
+    <h1 class="property-detail-carousel-luxury__building-name">海辺のマンション</h1>
+    <table>
+      <tr><td>所在地</td><td>神奈川県 横須賀市 平成町 <a>GoogleMaps</a></td></tr>
+      <tr><td>価格</td><td>4,490万円</td></tr>
+      <tr><td>間取り</td><td>3LDK</td></tr>
+      <tr><td>バルコニー面積</td><td>9㎡</td></tr>
+      <tr><td>専有面積</td><td><span>76.23㎡(約23.05坪)</span></td></tr>
+    </table>"""
+
+    def test_unit_area_and_building(self):
+        p = parse_detail(self.html, self.url)
+        self.assertEqual(p["area_layout"], "専有76.23㎡ / 3LDK")
+        self.assertEqual(p["title"], "海辺のマンション")
+        self.assertEqual(p["address"], "神奈川県 横須賀市 平成町")
+        self.assertEqual((p["price"], p["url"]), ("4,490万円", self.url))
+
+    def test_no_guess_from_balcony_or_unrelated_heading(self):
+        html = self.html.replace("専有面積", "共有面積").replace("__building-name", "__other")
+        p = parse_detail(html, self.url)
+        self.assertEqual(p["area_layout"], "3LDK")
+        self.assertEqual(p["title"], p["address"])
+
+    def test_other_sources_unchanged(self):
+        for url in (self.url.replace("www.rehouse.co.jp", "example.org"),
+                    self.url.replace("/mansion/", "/kodate/")):
+            p = parse_detail(self.html, url)
+            self.assertEqual(p["title"], p["address"])
+            self.assertEqual(p["area_layout"], "3LDK")
+
+
 if __name__ == "__main__":
     unittest.main()
