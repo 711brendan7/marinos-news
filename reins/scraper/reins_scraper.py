@@ -1714,7 +1714,7 @@ def _update_existing_props(fresh_updates, listed_by_type, complete_types, known_
         "updates": updates,
         "listedByType": listed,
     })
-    if data.get("status") == "ok":
+    if isinstance(data, dict) and data.get("status") == "ok":
         key = f"_retry_files_{CONDITION}"
         restored = {u["reinsNo"] for u in updates if u.get("driveUrl")}
         if restored.intersection(cache.get(key, [])):
@@ -1725,7 +1725,8 @@ def _update_existing_props(fresh_updates, listed_by_type, complete_types, known_
               f"図面リンク後埋め{data.get('linkFilled', 0)}件 / "
               f"掲載外へ沈めた{data.get('sunk', 0)}件")
     else:
-        print(f"⚠️  更新エラー: {data.get('message', data)}")
+        print("⚠️  既存物件の更新成功を確認できません")
+        return False
 
 
 # ── メイン ────────────────────────────────────────────────────
@@ -1854,7 +1855,16 @@ async def main():
 
     # 既知物件は価格・取引状況・掲載順を更新（追記対象=新規は除く）。
     # download_phase 前に控えた fresh_updates を使う。
-    _update_existing_props(fresh_updates, listed_by_type, complete_types, known_ids, cache)
+    # 保存済み新着は次回の差分から外れる。既存行の通信エラーは通知結果の記録後に伝える。
+    update_error = None
+    try:
+        updated = _update_existing_props(fresh_updates, listed_by_type, complete_types, known_ids, cache)
+    except requests.RequestException as exc:
+        if not (sheet_url and new_props):
+            raise
+        updated = False
+        update_error = exc
+        print(f"⚠️  既存更新未確認 {type(exc).__name__}・保存済み新着の通知判定を継続")
 
     # 駅徒歩フィルタ（足立区）: REINS_WALK_MAX_MIN=10 なら「徒歩10分超」と確定した物件を
     # LINE通知からのみ除外する（シート/PWA には全件記録する）。徒歩不明（図面が画像で読めない等）は
@@ -1918,8 +1928,11 @@ async def main():
 
     # 新着が無くても「いつ巡回したか」を残す（PWAの「最終巡回」表示用）
     pending_count = len(cache.get(f"_retry_files_{CONDITION}", []))
+    update_note = " / 既存更新未確認" if updated is False else ""
     record_last_run(f"{CONDITION} 新規{len(new_props)}件 / 一覧{len(fresh_updates)}件 / 図面保留{pending_count}件"
-                    f" / LINE対象{len(notify_props)}件 {line_status}")
+                    f" / LINE対象{len(notify_props)}件 {line_status}{update_note}")
+    if update_error is not None:
+        raise update_error
 
 
 if __name__ == "__main__":
