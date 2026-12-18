@@ -54,7 +54,7 @@ LINE_TARGET        = LINE_USER_ID
 def send_line_notify(message):
     if not LINE_CHANNEL_TOKEN or not LINE_TARGET:
         print("ℹ️  LINE_CHANNEL_ACCESS_TOKEN / LINE_USER_ID 未設定 → LINE通知はスキップ")
-        return
+        return "未送信（未設定）"
     try:
         r = requests.post(
             "https://api.line.me/v2/bot/message/push",
@@ -68,13 +68,16 @@ def send_line_notify(message):
             },
             timeout=30,
         )
-        # 200以外を黙って捨てると「通知が来ない」原因が追えないので本文を出す
-        if r.status_code != 200:
-            print(f"⚠️  LINE push 失敗 {r.status_code}: {r.text[:300]}")
+        if r.status_code == 200 and not r.history:
+            status = "API受付"
+        elif 400 <= r.status_code < 500 and not r.history:
+            status = f"受付失敗 HTTP {r.status_code}"
         else:
-            print("📱 LINE通知送信完了")
+            status = f"受付不明 HTTP {r.status_code}"
     except Exception as e:
-        print(f"⚠️  LINE通知エラー: {e}")
+        status = f"受付不明 {type(e).__name__}"
+    print(f"LINE {status}")
+    return status
 
 
 # PWA(docs/watch/) アプリアイコンのバッジ表示用（Web Push）。
@@ -223,7 +226,7 @@ def wait_for_network(max_wait=180, host="sheets.googleapis.com"):
     return False
 
 
-def record_last_run(gc, new_count, changed_count, failed_count=0):
+def record_last_run(gc, new_count, changed_count, failed_count=0, *, line_results=()):
     """最終巡回日時と結果を制御シートに記録（新着ゼロでも巡回した事実を残す）。"""
     ss = gc.open_by_key(SPREADSHEET_ID)
     try:
@@ -232,6 +235,17 @@ def record_last_run(gc, new_count, changed_count, failed_count=0):
         sh = ss.add_worksheet(title=CONTROL_SHEET, rows=10, cols=2)
     now = datetime.now().strftime("%Y/%m/%d %H:%M")
     summary = f"新規{new_count}件 / 価格変更{changed_count}件"
+    if not new_count:
+        summary += " / LINE新着なし・対象外"
+    elif line_results:
+        # 20件単位の送信順。API受付は端末到達を保証しない。
+        accepted = line_results.count("API受付")
+        label = "一部受付" if 0 < accepted < len(line_results) else "API受付確認"
+        summary += f" / LINE {label}{accepted}/{len(line_results)}通"
+        summary += "".join(f" {i}通目:{state}" for i, state in enumerate(line_results, 1)
+                           if state != "API受付")
+    else:
+        summary += " / LINE受付不明"
     # 取得できなかった件数も残す。「本当に新着ゼロ」と「取れていない」を区別するため。
     if failed_count:
         summary += f" ⚠️取得失敗{failed_count}件"
@@ -776,6 +790,7 @@ async def main():
         await asyncio.sleep(2)
 
     print(f"\n{'─'*40}")
+    line_results = []
     if all_new_props:
         # 追記が失敗したら通知しない（シート未記録のまま通知すると、次回も同じ物件を
         # 新着として検知して二重通知になる）。未保存の件数で最終巡回を更新しない。
@@ -787,7 +802,8 @@ async def main():
         else:
             print(f"✅ {len(all_new_props)} 件の新規物件を '{OUTPUT_SHEET}' シートに追記しました")
             for i in range(0, len(all_new_props), 20):
-                send_line_notify(format_new_property_message(all_new_props[i:i + 20]))
+                state = send_line_notify(format_new_property_message(all_new_props[i:i + 20]))
+                line_results.append(state or "受付不明")
             send_web_push(len(all_new_props))
     else:
         print("📭 新規物件はありませんでした")
@@ -800,7 +816,8 @@ async def main():
             print(f"    {c.get('company_name','')} {c.get('address','')[:16]} {c['old_price']}→{c['price']}")
 
     try:
-        record_last_run(gc, len(all_new_props), len(all_changed), FETCH_FAILURES)
+        record_last_run(gc, len(all_new_props), len(all_changed), FETCH_FAILURES,
+                        line_results=line_results)
     except Exception as e:
         print(f"⚠️  最終巡回日時の記録に失敗: {e}")
         raise
