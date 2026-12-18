@@ -278,6 +278,10 @@ async def discover_marufuji(homepage_url, fetch):
     soup = BeautifulSoup(html, "html.parser")
     out, seen = [], set()
     for a in soup.find_all("a", href=True):
+        # 広告・賃貸も同じ詳細URL形式。売買物件の「賃貸中」は除外しない。
+        card = a.find_parent("div", class_="item")
+        if card and card.find("img", alt=["広告", "賃貸"], recursive=False):
+            continue
         full = urljoin(homepage_url, a["href"])
         part = urlsplit(full)
         host = (part.hostname or "").removeprefix("www.")
