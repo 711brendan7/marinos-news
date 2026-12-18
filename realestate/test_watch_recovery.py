@@ -7,6 +7,22 @@ import scraper
 
 
 class RecoveryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_marufuji_excludes_only_ad_and_rental_cards(self):
+        base = "https://tochi.marufuji.info/"
+        html = """
+          <div class="item"><a href="detail/ad.html">店</a><img alt="広告"></div>
+          <div class="item"><a href="detail/rent.html"><img alt="売地"></a>
+            <img alt="賃貸">賃料:----</div>
+          <div class="item"><a href="detail/sale.html">賃貸中の売戸建</a>
+            <img alt="中古戸建">価格:5,980万円</div>
+          <a href="detail/old.html">土地</a>
+        """
+        fetch = AsyncMock(return_value=html)
+        rows = await parsers.discover_marufuji(base, fetch)
+        self.assertEqual([row["url"] for row in rows],
+                         [base + "detail/sale.html", base + "detail/old.html"])
+        fetch.assert_awaited_once_with(base)
+
     url = "https://www.rehouse.co.jp/buy/keyword/?keyword=三浦市"
     empty = ('<div class="property-index-no-result-title">'
              '<span>ご指定の条件に一致する物件は</span>'
