@@ -2,6 +2,8 @@
 import ast
 import contextlib
 import io
+import os
+import re
 import time
 import unittest
 import uuid
@@ -118,9 +120,47 @@ class LineDelivery(unittest.TestCase):
         start = next(i for i,s in enumerate(main.body) if 'if notify_props and sheet_url:' in ast.get_source_segment(src,s))
         props = [{'reinsNo':'123'}]
         self.env.update(notify_props=props, new_props=props, sheet_url='https://example.org',
+                        updated=None, update_error=None,
                         cache={}, CONDITION='三浦',walk_max=None,tsubo_max=None,
                         send_web_push=Mock(),fresh_updates={'123':{}},record_last_run=Mock())
         self.post.return_value=self.reply(403)
         tail = ast.Module(body=main.body[start:], type_ignores=[])
         exec(compile(tail,'reins_scraper.py','exec'), self.env)
         self.assertIn('LINE対象1件 受付失敗 HTTP 403', self.env['record_last_run'].call_args.args[0])
+
+    def run_after_download(self, saved_url, update_result):
+        tree = ast.parse(Path(__file__).with_name('reins_scraper.py').read_text(encoding='utf-8'))
+        main = next(f for f in tree.body if getattr(f, 'name', '') == 'main')
+        start = next(i for i, s in enumerate(main.body) if isinstance(s, ast.Assign)
+                     and getattr(getattr(s.value, 'func', None), 'id', '') == 'send_to_sheets')
+        update = next(f for f in tree.body if getattr(f, 'name', '') == '_update_existing_props')
+        cache = {'_spreadsheet_三浦': 'https://docs.google.com/spreadsheets/d/test/edit'}
+        props = [{'reinsNo': 'new'}]
+        self.env.update(os=os, re=re, CONDITION='三浦', GAS_URL='mock', all_properties=props,
+                        send_to_sheets=Mock(return_value=(saved_url, props)), load_cache=lambda: cache,
+                        fresh_updates={'old': {'reinsNo': 'old'}}, known_ids={'old'},
+                        complete_types=set(), listed_by_type={}, send_web_push=Mock(),
+                        _post_to_gas=Mock(side_effect=[update_result]), record_last_run=Mock())
+        self.post.return_value = self.reply(200)
+        tail = ast.Module(body=[update] + main.body[start:], type_ignores=[])
+        with patch.dict(os.environ, {}, clear=True):
+            exec(compile(tail, 'reins_scraper.py', 'exec'), self.env)
+
+    def test_saved_new_row_survives_old_row_timeout(self):
+        with self.assertRaises(requests.Timeout):
+            self.run_after_download('https://example.org', requests.Timeout())
+        self.post.assert_called_once()
+        summary = self.env['record_last_run'].call_args.args[0]
+        self.assertIn('API受付済 1/1', summary)
+        self.assertIn('既存更新未確認', summary)
+
+    def test_existing_update_error_visible(self):
+        self.run_after_download('https://example.org', {'status': 'error'})
+        self.post.assert_called_once()
+        self.assertIn('既存更新未確認', self.env['record_last_run'].call_args.args[0])
+
+    def test_unsaved_new_row_does_not_notify(self):
+        with self.assertRaisesRegex(RuntimeError, 'シート保存失敗'):
+            self.run_after_download(None, {'status': 'ok'})
+        self.post.assert_not_called()
+        self.env['_post_to_gas'].assert_not_called()
