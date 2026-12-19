@@ -666,6 +666,9 @@ async def scrape_company_parser(company_name, homepage_url, existing, discover):
             if new_price and old and _price_num(new_price) * 10 < _price_num(old):
                 print(f"    ⚠️  価格の急変を誤読とみなし無視: {old}→{new_price} {url}")
                 continue
+            if (company_name == "マルフジ住宅" and new_price and old
+                    and new_price.replace(",", "") == old.replace(",", "")):
+                continue
             if new_price and old and new_price != old:
                 changed_props.append({**prop, "old_price": old, "row": existing[url]["row"]})
                 existing[url]["price"] = new_price  # 同一実行内での二重検知を防ぐ
