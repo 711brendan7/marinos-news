@@ -130,6 +130,19 @@ class TestRehouseMansion(unittest.TestCase):
         self.assertEqual(p["area_layout"], "3LDK")
         self.assertEqual(p["title"], p["address"])
 
+    def test_rehouse_house_map_link_is_not_part_of_address_or_title(self):
+        url = self.url.replace("/mansion/", "/kodate/")
+        html = """<table>
+        <tr><th>所在地</th><td>神奈川県 横須賀市 湘南国際村 ２丁目 <a>GoogleMaps</a></td></tr>
+        <tr><th>価格</th><td>8,280万円</td></tr>
+        <tr><th>建物面積</th><td>113.24㎡</td></tr></table>"""
+        p = parse_detail(html, url)
+        self.assertEqual(p["address"], "神奈川県 横須賀市 湘南国際村 ２丁目")
+        self.assertEqual(p["title"], p["address"])
+        self.assertEqual((p["price"], p["area_layout"]), ("8,280万円", "113.24㎡"))
+        other = parse_detail(html, url.replace("www.rehouse.co.jp", "example.org"))
+        self.assertTrue(other["address"].endswith(" GoogleMaps"))
+
     def test_other_sources_unchanged(self):
         for url in (self.url.replace("www.rehouse.co.jp", "example.org"),
                     self.url.replace("/mansion/", "/kodate/")):
