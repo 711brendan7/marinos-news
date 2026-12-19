@@ -90,3 +90,24 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         summary = update.call_args.kwargs['values'][1][1]
         self.assertIn('www.rehouse.co.jp HTTP 503', summary)
         self.assertNotIn('keyword',summary)
+
+    async def test_marufuji_listing_without_detail_host(self):
+        base = "https://tochi.marufuji.info/"
+        url = "https://miurahanto.com/detail/marufuji/sample/sample.html"
+        card = f"""<div class="item"><a href="{url}"><img alt="別の地名"></a>
+        価格:5,480万円　海まで徒歩20分<br>神奈川県三浦市南下浦町毘沙門 土地面:1063.52㎡<br>
+        リフォーム済古民家</div>"""
+        for old, expected in [(None, (1, 0)), ("5480万円", (0, 0)), ("5980万円", (0, 1))]:
+            existing = {url: {"price": old, "row": 3}} if old else {}
+            with patch.object(scraper, "fetch_html", AsyncMock(return_value=card)) as fetch:
+                new, changed = await scraper.scrape_company_parser(
+                    "マルフジ住宅", base, existing, parsers.discover_marufuji)
+                fetch.assert_awaited_once_with(base)
+                self.assertEqual((len(new), len(changed)), expected)
+                if new:
+                    self.assertEqual(new[0]["address"], "神奈川県三浦市南下浦町毘沙門")
+                    self.assertEqual(new[0]["price"], "5,480万円")
+                    self.assertEqual(new[0]["url"], url)
+        for value in ("----", "成約済"):
+            self.assertEqual(await parsers.discover_marufuji(
+                base, AsyncMock(return_value=card.replace("5,480万円", value))), [])
