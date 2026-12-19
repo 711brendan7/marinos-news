@@ -181,7 +181,7 @@ def parse_detail(html: str, url: str, hints: dict = None) -> dict:
 
     # 所在地（テーブル → h1/h2 や本文から補完）
     address = fields.get("address", "").strip()
-    if rehouse_unit:
+    if rehouse_unit or url.startswith("https://www.rehouse.co.jp/buy/kodate/bkdetail/"):
         address = re.sub(r"\s+GoogleMaps$", "", address)
     if not address:
         for h in soup.find_all(["h1", "h2"]):
