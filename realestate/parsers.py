@@ -295,8 +295,21 @@ async def discover_marufuji(homepage_url, fetch):
             continue
         if full in seen:
             continue
+        item = {"url": full, "price_hint": "", "title_hint": ""}
+        # 詳細ホストが停止しても、売買一覧の本文で確認できる物件は取得する。
+        # 画像altには他物件の地名が残るため使用しない。
+        if card:
+            body = card.get_text(" ", strip=True)
+            if re.search(r"成約済|売約済|販売終了|価格\s*[:：]\s*[-－ー]{2,}", body):
+                continue
+            price = re.search(r"価格\s*[:：]\s*((?:\d+億)?[\d,]+万円|\d+億円)(?=\s|$)", body)
+            address = re.search(r"(神奈川県(?:三浦市|横須賀市)\S+?)\s*(?=土地面積?|専有面積|建物面積|\s|$)", body)
+            area = re.search(r"(土地面積?|専有面積|建物面積)\s*[:：]\s*([\d,.]+㎡)", body)
+            if price and address and not is_rental(body):
+                item.update(title=address[1], address=address[1], price=price[1],
+                            area_layout=(area[1] + ":" + area[2]) if area else "")
         seen.add(full)
-        out.append({"url": full, "price_hint": "", "title_hint": ""})
+        out.append(item)
     return out
 
 
