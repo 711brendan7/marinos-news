@@ -240,8 +240,19 @@ def record_last_run(gc, new_count, changed_count, failed_count=0, *, line_result
     elif line_results:
         # 20件単位の送信順。API受付は端末到達を保証しない。
         accepted = line_results.count("API受付")
-        label = "一部受付" if 0 < accepted < len(line_results) else "API受付確認"
-        summary += f" / LINE {label}{accepted}/{len(line_results)}通"
+        if accepted:
+            label = "API受付確認" if accepted == len(line_results) else "一部受付"
+        elif all(state.startswith("未送信") for state in line_results):
+            label = "未送信"
+        elif all(state.startswith("受付失敗") for state in line_results):
+            label = "受付失敗"
+        else:
+            label = "受付不明"
+        summary += f" / LINE {label}"
+        if accepted:
+            summary += f"{accepted}/{len(line_results)}通"
+        else:
+            summary += f"（全{len(line_results)}通、受付確認0通）"
         summary += "".join(f" {i}通目:{state}" for i, state in enumerate(line_results, 1)
                            if state != "API受付")
     else:
