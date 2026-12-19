@@ -616,6 +616,11 @@ async def discover_dream(homepage_url, fetch):
                     fields[field] = ""
                 elif field:
                     fields[field] += line
+            # ドリームは建物面積欄に「専有部分：（登記）…㎡」と載せることがある。
+            if fields.get("建物面積", "").startswith("専有部分"):
+                unit = fields.pop("建物面積")
+                if not norm_area(fields.get("専有面積", "")):
+                    fields["専有面積"] = unit
             if "中古マンション" in lines and "マンション" not in title:
                 title = "中古マンション " + title
             item = _local_item(url,title,fields.get("所在地",""),fields.get("販売価格",""),
