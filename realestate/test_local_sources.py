@@ -19,6 +19,24 @@ class LocalSources(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([(r["url"],r["price"]) for r in rows],[(base+"page_1.html","980万円"),(base+"page_3.html","")])
         self.assertEqual(await discover_dream(base,fixture({})),[])
 
+    async def test_dream_exclusive_area_in_building_field(self):
+        base = "https://www.dream-planning.co.jp/buy_list/"
+        html = """<article><a href="page_1.html">中古マンション</a>
+        <dl><dt>販売価格</dt><dd>1,898万円</dd><dt>所在地</dt><dd>横須賀市佐原５丁目</dd>
+        <dt>建物面積</dt><dd>専有部分：（登記）80.57㎡</dd>
+        <dt>間取り</dt><dd>4LDK</dd></dl></article>"""
+        for value, expected in [
+            ("専有部分：（登記）80.57㎡", "専有80.57㎡ / 4LDK"),
+            ("専有部分：（壁芯）68.23㎡", "専有68.23㎡ / 4LDK"),
+            ("80.57㎡", "建物80.57㎡ / 4LDK"),
+            ("専有部分：80.57㎡</dd><dt>専有面積</dt><dd>79㎡", "専有79㎡ / 4LDK"),
+        ]:
+            with self.subTest(value=value):
+                page = html.replace("専有部分：（登記）80.57㎡", value)
+                rows = await discover_dream(base, fixture({base: page}))
+                self.assertEqual(rows[0]["area_layout"], expected)
+                self.assertEqual(rows[0]["price"], "1,898万円")
+
     async def test_only_explicit_sales_in_iwano(self):
         base = "https://iwano-re.com/property"
         item = '<article class="webgene-item"><p>{}</p><p>戸建て</p><h3>三浦市三崎町 戸建</h3><a href="./property-detail?wgds=property-{}&amp;wgdo=sort-ASC">詳しく見る</a></article>'
