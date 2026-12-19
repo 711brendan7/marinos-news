@@ -38,6 +38,10 @@ class WatchLineTests(unittest.TestCase):
         update = gc.open_by_key.return_value.worksheet.return_value.update
         for count, results, expected in [
             (0, [], "新着なし・対象外"), (1, [], "受付不明"),
+            (1, ["受付失敗 HTTP 403"], "LINE 受付失敗（全1通、受付確認0通）"),
+            (1, ["受付不明 Timeout"], "LINE 受付不明（全1通、受付確認0通）"),
+            (1, ["未送信（未設定）"], "LINE 未送信（全1通、受付確認0通）"),
+            (21, ["受付失敗 HTTP 403", "受付不明 HTTP 503"], "LINE 受付不明（全2通、受付確認0通）"),
             (1, ["API受付"], "API受付確認1/1通"),
             (21, ["API受付", "受付不明 Timeout"], "一部受付1/2通 2通目:受付不明 Timeout"),
         ]:
