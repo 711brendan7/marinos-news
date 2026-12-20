@@ -1,6 +1,6 @@
 import unittest
 
-from parsers import discover_dream, discover_iwano, discover_sankyo, discover_usui
+from parsers import discover_livable, discover_dream, discover_iwano, discover_sankyo, discover_usui
 
 
 def fixture(pages):
@@ -55,3 +55,24 @@ class LocalSources(unittest.IsolatedAsyncioTestCase):
         card = '<div class="article-object"><p class="object-name"><a href="/uri-tochi/detail-{}/">売地</a></p><table><tr><td class="cell1">駅<br>三浦市東岡町</td><td class="cell3"><span class="price">250</span><span class="price">万円</span><br>2万円</td><td class="cell4">350㎡</td></tr></table></div>'
         rows = await discover_usui(base,fixture({base:card.format(1)+'<a href="?page=2">次へ</a>',base+"?page=2":card.format(2)}))
         self.assertEqual([(r["price"],r["area_layout"]) for r in rows],[("250万円","土地350㎡")]*2)
+
+    async def test_livable_mansion_heading_and_storage(self):
+        url = "https://www.livable.co.jp/bukken-all/?mode=image"
+        card = ('<div class="Card_buiPropertyListCard__test">'
+                '<a href="/mansion/C1234567/"></a>中古マンション'
+                '<h2>海の丘３号棟</h2>3,298 万円 神奈川県横須賀市坂本町１丁目 '
+                '<div>2LDK＋納戸×1</div>80.03m<sup>2</sup></div>')
+        async def parse(html):
+            rows = await discover_livable(url, fixture({url+"&page=1": html}))
+            return rows[0]
+        p = await parse(card)
+        self.assertEqual(p["title"], "中古マンション 神奈川県横須賀市坂本町１丁目 海の丘３号棟")
+        self.assertEqual(p["area_layout"], "80.03㎡ / 2LDK＋納戸×1")
+        self.assertEqual(p["price"], "3,298万円")
+        self.assertEqual(p["url"], "https://www.livable.co.jp/mansion/C1234567/")
+        other = await parse(card.replace("/mansion/", "/kodate/").replace("中古マンション", "中古戸建"))
+        self.assertNotIn("海の丘", other["title"])
+        self.assertEqual(other["area_layout"], "80.03㎡ / 2LDK")
+        plain = await parse(card.replace("<h2>海の丘３号棟</h2>", "").replace("＋納戸×1", ""))
+        self.assertEqual(plain["title"], "中古マンション 神奈川県横須賀市坂本町１丁目")
+        self.assertEqual(plain["area_layout"], "80.03㎡ / 2LDK")
