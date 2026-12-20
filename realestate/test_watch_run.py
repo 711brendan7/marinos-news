@@ -116,3 +116,32 @@ class WatchRunTests(unittest.IsolatedAsyncioTestCase):
         self.record.side_effect = OSError()
         with self.assertRaises(OSError):
             await scraper.main()
+
+
+class DuplicateUrlTests(unittest.IsolatedAsyncioTestCase):
+    async def test_compare_and_save_use_same_first_row(self):
+        gc = Mock()
+        sheet = gc.open_by_key.return_value.worksheet.return_value
+        url = "https://example.org/property/1"
+        sheet.get_all_values.return_value = [
+            ["取得日時", "会社名", "タイトル", "価格", "所在地", "面積", "URL"],
+            ["", "", "更新済", "2,080万円", "", "", url],
+            ["", "", "旧行", "2,280万円", "", "", " " + url + " "],
+        ]
+        existing = scraper.get_existing_properties(gc)
+        listing = {"url": url, "title": "更新済", "price": "2,080万円"}
+        discover = AsyncMock(return_value=[listing])
+        scan = scraper.scrape_company_parser
+        self.assertEqual(await scan("三井住友トラスト", "test", existing, discover), ([], []))
+        self.assertEqual(existing[url], {"row": 2, "title": "更新済", "price": "2,080万円"})
+        listing["price"] = "1,980万円"
+        new, changes = await scan("三井住友トラスト", "test", existing, discover)
+        self.assertEqual(new, [])
+        self.assertEqual(len(changes), 1)
+        self.assertEqual(changes[0]["old_price"], "2,080万円")
+        # 新着が先頭に挿入された後も、更新先は同じURLの先頭行。
+        sheet.get_all_values.return_value.insert(1, ["", "", "新着", "", "", "", "other"])
+        with patch.object(scraper, "get_change_log_sheet") as log:
+            scraper.apply_price_changes(gc, changes)
+        sheet.update_cell.assert_any_call(3, scraper.PRICE_COL, "1,980万円")
+        log.return_value.insert_rows.assert_called_once()
