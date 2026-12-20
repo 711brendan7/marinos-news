@@ -381,6 +381,15 @@ async def discover_livable(homepage_url, fetch):
             area = norm_area(text)
             ptype = _detect_type(text)
             title = " ".join(x for x in [ptype, address] if x) or (a.get("title") or "")[:40]
+            # 東急の区分は同じ町名の別棟を区別し、明記された納戸数も残す。
+            if urlsplit(purl).path.startswith("/mansion/"):
+                name = _text(card.find("h2"))
+                if ptype and address and name and name not in title:
+                    title += " " + name
+                if layout:
+                    storage = re.search(r"(?<![0-9])" + re.escape(layout) + r"[＋+]納戸×[0-9]+", text)
+                    if storage:
+                        layout = storage.group()
             out.append({
                 "url": purl,
                 "title": title,
