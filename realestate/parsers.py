@@ -133,6 +133,19 @@ def parse_detail(html: str, url: str, hints: dict = None) -> dict:
     rehouse_unit = url.startswith("https://www.rehouse.co.jp/buy/mansion/bkdetail/")
 
     fields = {}
+    # 加藤不動産の売マンション。空欄の隣にあるバルコニー面積を拾わない。
+    if url.startswith("https://www.katou-fudousan.com/estate/ebm/"):
+        for heading in soup.select("tr > th"):
+            label = heading.get_text(strip=True)
+            value = heading.find_next_sibling(["th", "td"])
+            if not value or value.name != "td":
+                continue
+            text = value.get_text(" ", strip=True)
+            if label == "専有面積" and not fields.get("unit_area"):
+                fields["unit_area"] = norm_area(text)
+            if label == "建物名" and text and not text.startswith(("=", "+", "-", "@")):
+                fields.setdefault("building_name", text)
+
     price_label_seen = False  # 価格欄はあるが値が「ご成約」「商談中」等で価格でないケースの検知用
     # テーブルの (ラベル, 値) ペアを収集（同一 tr 内で隣接セルをペア化）
     # 値がその key として妥当なもののみ採用（ヘッダー行のゴミを排除）
@@ -191,6 +204,8 @@ def parse_detail(html: str, url: str, hints: dict = None) -> dict:
 
     # タイトル（種別＋所在地 を優先。無ければ h1、最後に所在地）
     title = hints.get("title_hint", "").strip()
+    if not title and address:
+        title = fields.get("building_name", "")
     if rehouse_unit and not title and address:
         name = _text(soup.select_one('h1[class*="__building-name"]'))
         if name and not name.startswith(("=", "+", "-", "@")):
