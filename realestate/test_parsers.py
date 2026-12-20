@@ -151,5 +151,32 @@ class TestRehouseMansion(unittest.TestCase):
             self.assertEqual(p["area_layout"], "3LDK")
 
 
+class TestKatouUnit(unittest.TestCase):
+    url = "https://www.katou-fudousan.com/estate/ebm/123/0/1"
+    html = """
+    <table><tr><th>所在地</th><th>間取り</th><th>価格</th></tr>
+    <tr><td>三浦市上宮田</td><td>3LDK</td><td>3,350万円</td></tr>
+    <tr><th>建物名</th><td colspan="3">海辺の壱番館</td></tr>
+    <tr><th>専有面積</th><td>80.61m<sup>2</sup>（24.38坪）</td>
+    <th>バルコニー面積</th><td>10.20㎡</td></tr></table>"""
+
+    def test_name_and_unit_area(self):
+        p = parse_detail(self.html, self.url)
+        self.assertEqual(p["title"], "海辺の壱番館")
+        self.assertEqual(p["area_layout"], "専有80.61㎡ / 3LDK")
+        self.assertEqual((p["address"], p["price"], p["url"]), ("三浦市上宮田", "3,350万円", self.url))
+        self.assertEqual(parse_detail(self.html, self.url, {"title_hint": "指定名"})["title"], "指定名")
+
+    def test_no_balcony_or_formula_as_name(self):
+        html = self.html.replace("80.61m<sup>2</sup>（24.38坪）", "").replace("海辺の壱番館", "=1+1")
+        p = parse_detail(html, self.url)
+        self.assertEqual((p["title"], p["area_layout"]), (p["address"], "3LDK"))
+
+    def test_other_paths_unchanged(self):
+        for url in (self.url.replace("ebm", "ebk"), self.url.replace("www.katou-fudousan.com", "example.org")):
+            p = parse_detail(self.html, url)
+            self.assertEqual((p["title"], p["area_layout"]), (p["address"], "3LDK"))
+
+
 if __name__ == "__main__":
     unittest.main()
