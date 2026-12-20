@@ -296,7 +296,9 @@ def get_existing_properties(gc):
             if title or address:
                 result.setdefault(f"{title}__{address}", {"row": i, "price": price})
             continue
-        result[url] = {"row": i, "price": price, "title": row[2] if len(row)>2 else ""}
+        # apply_price_changes と同じく、同一URLは先頭行を基準にする。
+        # 末尾の旧価格と比較すると、更新済みの値下げを毎回記録してしまう。
+        result.setdefault(url, {"row": i, "price": price, "title": row[2] if len(row) > 2 else ""})
     return result
 
 
