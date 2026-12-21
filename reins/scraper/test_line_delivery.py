@@ -71,10 +71,34 @@ class LineDelivery(unittest.TestCase):
     def test_partial_failure(self):
         self.post.side_effect = [self.reply(200),self.reply(400)]
         result = self.push([{'type':'text','text':'test'}]*6)
+        self.assertTrue(result.startswith('一部受付'))
+        self.assertIn('一覧API受付済',result)
         self.assertIn('1/2', result)
         self.assertIn('400',result)
         keys = [c.kwargs['headers']['X-Line-Retry-Key'] for c in self.post.call_args_list]
         self.assertEqual(len(set(keys)),2)
+
+    def test_retry_rejected_does_not_clear_uncertainty(self):
+        for first in (requests.Timeout(), self.reply(503)):
+            self.post.reset_mock()
+            self.post.side_effect = [first,self.reply(429)]
+            result = self.notify()
+            self.assertIn('受付不明 HTTP 429',result)
+            self.assertEqual(self.post.call_count,2)
+            self.assertEqual(*self.post.call_args_list)
+
+    def test_partial_after_image_timeout(self):
+        self.post.side_effect = [self.reply(200)] + [requests.Timeout()] * 3
+        result = self.push([{'type':'flex'}] + [{'type':'image'}]*10)
+        self.assertTrue(result.startswith('一部受付'))
+        self.assertIn('1/3',result)
+        self.assertIn('2通目受付不明',result)
+        self.assertEqual(self.post.call_count,4)
+
+    def test_unconfirmed_reply_is_not_a_rejection(self):
+        for code in (302,409):
+            self.post.return_value = self.reply(code)
+            self.assertIn('受付不明',self.notify())
 
     def test_no_image_only_after_first_error(self):
         self.post.return_value=self.reply(400)

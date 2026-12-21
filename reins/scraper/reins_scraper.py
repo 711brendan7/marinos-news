@@ -276,9 +276,14 @@ def _push_messages(messages):
                     break
                 if 500 <= status < 600 and attempt < 2:
                     continue
-                reason = ("受付不明" if status >= 500 else "受付失敗") + f" HTTP {status}"
+                # 先のタイムアウト・5xxで受理された可能性は、後続の4xxでは否定できない。
+                rejected = attempt == 0 and 400 <= status < 500 and status != 409
+                reason = ("受付失敗" if rejected else "受付不明") + f" HTTP {status}"
             # 一覧が届かなかった場合、残りの図面だけを送らない。
-            result = f"{reason}（受付済{batch}/{batches}）"
+            if batch:
+                result = f"一部受付（一覧API受付済・受付確認{batch}/{batches}、{batch+1}通目{reason}）"
+            else:
+                result = f"{reason}（受付確認0/{batches}）"
             print(f"⚠️ LINE {result}")
             return result
     return f"API受付済 {batches}/{batches}"
