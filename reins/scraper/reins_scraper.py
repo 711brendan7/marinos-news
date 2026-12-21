@@ -1601,6 +1601,12 @@ def send_to_sheets(all_properties, condition):
     # ＝シートIDが巡回ごとに変わらず、PWAの merge 先とも一致し続ける（足立区で使用）。
     pinned_url = os.getenv("REINS_SPREADSHEET_URL", "").strip()
     existing_url = pinned_url or cache.get(ss_url_key)
+    if existing_url:
+        match = re.search(r'/spreadsheets/d/([a-zA-Z0-9_-]+)(?:[/?#]|$)', existing_url)
+        if not match:
+            print("⚠️ 保存先URL不正。新規作成せず追記を保留します。")
+            return None, []
+        ss_id = match.group(1)
     if pinned_url and cache.get(ss_url_key) != pinned_url:
         cache[ss_url_key] = pinned_url
         save_cache(cache)
@@ -1632,12 +1638,10 @@ def send_to_sheets(all_properties, condition):
     new_props = [p for p in all_properties if p["reinsNo"] not in sent_set]
     print(f"一覧{len(all_properties)}件、新規候補{len(new_props)}件、図面保留{len(pending)}件")
 
-    if existing_url and new_props:
-        # ── 既存スプレッドシートに追記 ──────────────────────────
-        m = re.search(r'/spreadsheets/d/([^/]+)', existing_url)
-        ss_id = m.group(1) if m else None
-        if not ss_id:
-            existing_url = None  # 無効なURL → 新規作成へ
+    # 保存済み番号がある場合は、保存先不明を初回と誤認して全件通知しない。
+    if not existing_url and sent_set:
+        print("⚠️ 保存先不明。保存済み番号を維持して追記を保留します。")
+        return None, []
 
     if not existing_url:
         # ── 初回: スプレッドシートを新規作成 ───────────────────
@@ -1661,8 +1665,6 @@ def send_to_sheets(all_properties, condition):
 
     elif new_props:
         # ── 差分追記 ───────────────────────────────────────────
-        m = re.search(r'/spreadsheets/d/([^/]+)', existing_url)
-        ss_id = m.group(1)
         print(f"\n📤 新規物件 {len(new_props)}件 を追記中...")
         data = _post_to_gas({
             "action": "appendToSheet",
@@ -1677,12 +1679,9 @@ def send_to_sheets(all_properties, condition):
             print(f"✅ 追記完了！\n   {existing_url}")
             return existing_url, list(new_props)
         elif data.get("status") == "notFound":
-            # スプレッドシートが削除された → キャッシュをリセットして再作成
-            print("⚠️  スプレッドシートが見つかりません。新規作成します。")
-            del cache[ss_url_key]
-            cache[sent_set_key] = []
-            save_cache(cache)
-            return send_to_sheets(all_properties, condition)
+            # GASは一時的なopenByIdエラーでもnotFoundを返す。再帰追記はしない。
+            print("⚠️ 既存台帳を開けません。保存済み番号を維持し次回差分を再判定します。")
+            return None, []
         else:
             print(f"⚠️  GASエラー: {data.get('message')}")
 

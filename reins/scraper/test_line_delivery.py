@@ -188,3 +188,57 @@ class LineDelivery(unittest.TestCase):
             self.run_after_download(None, {'status': 'ok'})
         self.post.assert_not_called()
         self.env['_post_to_gas'].assert_not_called()
+
+
+class SheetRecovery(unittest.TestCase):
+    url = 'https://docs.google.com/spreadsheets/d/test/edit'
+
+    def setUp(self):
+        from datetime import datetime
+        self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+        self.enterContext(patch.dict(os.environ, {}, clear=True))
+        tree = ast.parse(Path(__file__).with_name('reins_scraper.py').read_text(encoding='utf-8'))
+        tree.body = [f for f in tree.body if getattr(f, 'name', '') == 'send_to_sheets']
+        self.cache = {'_spreadsheet_area': self.url, '_sheet_sent_area': ['old']}
+        self.post = Mock(side_effect=[{'status':'notFound'}, {'status':'ok', 'sheetUrl':self.url}])
+        env = dict(os=os, re=re, datetime=datetime, GAS_URL='mock', load_cache=lambda: self.cache,
+                   save_cache=Mock(), _post_to_gas=self.post)
+        exec(compile(tree, 'reins_scraper.py', 'exec'), env)
+        self.save = env['send_to_sheets']
+        self.props = [{'reinsNo':'old'}, {'reinsNo':'new'}]
+
+    def check_unavailable_sheet_then_next_patrol(self):
+        self.assertEqual(self.save(self.props, 'area'), (None, []))
+        self.post.assert_called_once()
+        self.assertEqual(self.cache['_sheet_sent_area'], ['old'])
+        self.assertEqual(self.cache['_spreadsheet_area'], self.url)
+        self.assertEqual(self.save(self.props, 'area'), (self.url, self.props[1:]))
+        for call in self.post.call_args_list:
+            self.assertEqual(call.args[0]['action'], 'appendToSheet')
+            self.assertEqual(call.args[0]['properties'], self.props[1:])
+
+    def test_cached_sheet_does_not_rebuild(self):
+        self.check_unavailable_sheet_then_next_patrol()
+
+    def test_pinned_sheet_does_not_recurse(self):
+        os.environ['REINS_SPREADSHEET_URL'] = self.url
+        self.check_unavailable_sheet_then_next_patrol()
+
+    def test_bad_pin_does_not_replace_cached_destination(self):
+        os.environ['REINS_SPREADSHEET_URL'] = 'invalid'
+        self.assertEqual(self.save(self.props, 'area'), (None, []))
+        self.assertEqual(self.cache['_spreadsheet_area'], self.url)
+        self.post.assert_not_called()
+
+    def test_lost_or_malformed_destination_does_not_rebuild_history(self):
+        for url in ('', 'invalid'):
+            self.cache['_spreadsheet_area'] = url
+            self.assertEqual(self.save(self.props, 'area'), (None, []))
+            self.assertEqual(self.cache['_sheet_sent_area'], ['old'])
+        self.post.assert_not_called()
+
+    def test_initial_creation_still_works(self):
+        self.cache.clear()
+        self.post.side_effect = [{'status':'ok', 'sheetUrl':self.url}]
+        self.assertEqual(self.save(self.props, 'area'), (self.url, self.props))
+        self.assertEqual(self.post.call_args.args[0]['action'], 'createSheet')
