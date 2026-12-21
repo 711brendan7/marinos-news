@@ -143,6 +143,20 @@ class TestRehouseMansion(unittest.TestCase):
         other = parse_detail(html, url.replace("www.rehouse.co.jp", "example.org"))
         self.assertTrue(other["address"].endswith(" GoogleMaps"))
 
+    def test_new_houses_at_same_address_keep_their_numbers(self):
+        base = self.url.replace("/mansion/", "/s_kodate/")
+        for n in (1,3):
+            name = f"横須賀市浦郷町4丁目新築戸建 {n}号棟"
+            html = self.html.replace("海辺のマンション", name).replace("平成町", "浦郷町 ４丁目")
+            html = html.replace("専有面積", "建物面積")
+            url = base.replace("TEST", str(n))
+            p = parse_detail(html, url)
+            self.assertEqual(p["title"], name)
+            self.assertEqual(p["address"], "神奈川県 横須賀市 浦郷町 ４丁目")
+            self.assertEqual((p["url"],p["area_layout"],p["price"]), (url,"76.23㎡ / 3LDK","4,490万円"))
+            fallback = parse_detail(html.replace("__building-name","__other"), url)
+            self.assertEqual(fallback["title"],p["address"])
+
     def test_other_sources_unchanged(self):
         for url in (self.url.replace("www.rehouse.co.jp", "example.org"),
                     self.url.replace("/mansion/", "/kodate/")):

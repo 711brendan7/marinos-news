@@ -131,6 +131,7 @@ def parse_detail(html: str, url: str, hints: dict = None) -> dict:
     hints = hints or {}
     soup = BeautifulSoup(html, "html.parser")
     rehouse_unit = url.startswith("https://www.rehouse.co.jp/buy/mansion/bkdetail/")
+    rehouse_new = url.startswith("https://www.rehouse.co.jp/buy/s_kodate/bkdetail/")
 
     fields = {}
     # 加藤不動産の売マンション。空欄の隣にあるバルコニー面積を拾わない。
@@ -194,7 +195,7 @@ def parse_detail(html: str, url: str, hints: dict = None) -> dict:
 
     # 所在地（テーブル → h1/h2 や本文から補完）
     address = fields.get("address", "").strip()
-    if rehouse_unit or url.startswith("https://www.rehouse.co.jp/buy/kodate/bkdetail/"):
+    if rehouse_unit or rehouse_new or url.startswith("https://www.rehouse.co.jp/buy/kodate/bkdetail/"):
         address = re.sub(r"\s+GoogleMaps$", "", address)
     if not address:
         for h in soup.find_all(["h1", "h2"]):
@@ -206,7 +207,8 @@ def parse_detail(html: str, url: str, hints: dict = None) -> dict:
     title = hints.get("title_hint", "").strip()
     if not title and address:
         title = fields.get("building_name", "")
-    if rehouse_unit and not title and address:
+    # 新築分譲は同一住所・価格・建物面積でも号棟が異なる。
+    if (rehouse_unit or rehouse_new) and not title and address:
         name = _text(soup.select_one('h1[class*="__building-name"]'))
         if name and not name.startswith(("=", "+", "-", "@")):
             title = name
