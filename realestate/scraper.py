@@ -13,7 +13,7 @@ import sys
 import time
 from datetime import datetime
 from typing import Optional
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 import gspread
 import httpx
@@ -236,7 +236,10 @@ def record_last_run(gc, new_count, changed_count, failed_count=0, *, line_result
     now = datetime.now().strftime("%Y/%m/%d %H:%M")
     summary = f"新規{new_count}件 / 価格変更{changed_count}件"
     if not new_count:
-        summary += " / LINE新着なし・対象外"
+        if failed_count or any("未確認" in s for s in LIST_STATUS.values()):
+            summary += " / LINE新規保存なし・取得未確認あり"
+        else:
+            summary += " / LINE新着なし・対象外"
     elif line_results:
         # 20件単位の送信順。API受付は端末到達を保証しない。
         accepted = line_results.count("API受付")
@@ -264,6 +267,8 @@ def record_last_run(gc, new_count, changed_count, failed_count=0, *, line_result
             summary += " " + "、".join(
                 f"{host} {reason}×{count}" for (host, reason), count in FETCH_ISSUES.items()
             )
+    if LIST_STATUS:
+        summary += " / 一覧抽出（保存前） " + "、".join(LIST_STATUS.values())
     sh.update(values=[["最終巡回日時", now], ["最終巡回結果", summary]],
               range_name="A4:B5", value_input_option="USER_ENTERED")
 
@@ -384,6 +389,7 @@ def _price_num(s):
 # 巡回結果から区別するために数える（ネットワーク不通の検知用）。
 FETCH_FAILURES = 0
 FETCH_ISSUES = {}
+LIST_STATUS = {}
 
 
 def record_fetch_issue(url, reason):
@@ -627,8 +633,16 @@ async def scrape_company_parser(company_name, homepage_url, existing, discover):
     print(f"  🔍 {company_name}（パーサー / API不使用）: {homepage_url}")
     global FETCH_FAILURES
     before = FETCH_FAILURES
+    # 同じ会社の複数地区を区別する。URLや任意の検索語は制御シートに出さない。
+    label = company_name
+    if company_name in ("三井のリハウス", "三井住友トラスト"):
+        area = parse_qs(urlsplit(homepage_url).query).get("keyword", [""])[0]
+        if area in ("三浦市", "横須賀市"):
+            label += f"（{area}）"
+    LIST_STATUS[homepage_url] = label + "未確認"
     items = await discover(homepage_url, fetch_html)
     if isinstance(items, parsers.ConfirmedEmpty):
+        LIST_STATUS[homepage_url] = label + "該当なし"
         print(f"    {company_name}: サイトで該当0件を確認")
         return [], []
     if not items and FETCH_FAILURES == before and company_name in (
@@ -685,7 +699,11 @@ async def scrape_company_parser(company_name, homepage_url, existing, discover):
             if new_price and old and new_price != old:
                 changed_props.append({**prop, "old_price": old, "row": existing[url]["row"]})
                 existing[url]["price"] = new_price  # 同一実行内での二重検知を防ぐ
-    print(f"    ✅ 新規 {len(new_props)} 件 / 💰 価格変更 {sum(not c.get('title_update') for c in changed_props)} 件")
+    if seen_in_run:
+        LIST_STATUS[homepage_url] = label + f"{len(seen_in_run)}件" + (
+            "（一部未確認）" if FETCH_FAILURES > before else "")
+    mark = "⚠️" if "未確認" in LIST_STATUS[homepage_url] else "✅"
+    print(f"    {mark} {LIST_STATUS[homepage_url]} / 新規 {len(new_props)} 件 / 💰 価格変更 {sum(not c.get('title_update') for c in changed_props)} 件")
     return new_props, changed_props
 
 
@@ -703,6 +721,7 @@ async def scrape_company(company_name, homepage_url, existing):
 
     print(f"  🔍 {company_name}（AI / API使用）: {homepage_url}")
 
+    before = FETCH_FAILURES
     html = await fetch_with_fallback(homepage_url)
     if not html:
         return [], []
@@ -725,6 +744,8 @@ async def scrape_company(company_name, homepage_url, existing):
         all_properties.extend(props)
         await asyncio.sleep(1)
 
+    LIST_STATUS[homepage_url] = company_name + (f"（AI抽出{len(all_properties)}件）"
+        if all_properties and FETCH_FAILURES == before else "（AI抽出未確認）")
     new_props = []
     seen_in_run = set()
     for p in all_properties:
@@ -748,6 +769,7 @@ async def main():
     global _anthropic_client, FETCH_FAILURES
     FETCH_FAILURES = 0
     FETCH_ISSUES.clear()
+    LIST_STATUS.clear()
     missing = []
     if not SPREADSHEET_ID:
         missing.append("SPREADSHEET_ID")
@@ -790,6 +812,8 @@ async def main():
     all_new_props, all_changed, updated_titles = [], [], []
     for company_name, url in companies:
         before = FETCH_FAILURES
+        if company_name not in parsers.PARSERS:
+            LIST_STATUS[url] = company_name + "（一覧件数未確認）"
         try:
             new, changed = await scrape_company(company_name, url, existing)
             kept = [p for p in new if in_target_area(p)]
@@ -822,7 +846,7 @@ async def main():
                 line_results.append(state or "受付不明")
             send_web_push(len(all_new_props))
     else:
-        print("📭 新規物件はありませんでした")
+        print("📭 今回の新規保存は0件です")
     if updated_titles:
         update_source_titles(gc, updated_titles)
     if all_changed:

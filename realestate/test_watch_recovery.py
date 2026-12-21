@@ -31,6 +31,45 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.enterContext(patch.object(scraper, "FETCH_FAILURES", 0))
         self.enterContext(patch.object(scraper, "FETCH_ISSUES", {}, create=True))
+        self.enterContext(patch.object(scraper, "LIST_STATUS", {}))
+
+    async def test_empty_city_and_denied_list_are_distinct_in_control(self):
+        from unittest.mock import Mock
+        gc = Mock()
+        dream = "https://www.dream-planning.co.jp/buy_list/"
+        denied = httpx.Response(403, request=httpx.Request("GET", dream))
+        empty = httpx.Response(200, text=self.empty, request=httpx.Request("GET", self.url))
+        get = AsyncMock(side_effect=[empty, denied])
+        with patch.object(httpx.AsyncClient, "get", get):
+            await scraper.scrape_company("三井のリハウス", self.url, {})
+            await scraper.scrape_company("ドリームプランニング", dream, {})
+        self.assertEqual(get.await_count, 2)
+        self.assertEqual(scraper.FETCH_FAILURES, 1)
+        scraper.record_last_run(gc, 0, 1, scraper.FETCH_FAILURES)
+        summary = gc.open_by_key.return_value.worksheet.return_value.update.call_args.kwargs["values"][1][1]
+        self.assertIn("三井のリハウス（三浦市）該当なし", summary)
+        self.assertIn("ドリームプランニング未確認", summary)
+        self.assertIn("HTTP 403", summary)
+        self.assertNotIn("新着なし", summary)
+        self.assertNotIn("keyword", summary)
+
+    async def test_partial_detail_failure_preserves_unique_listing_count(self):
+        url = self.url.replace("三浦市", "横須賀市")
+        row = {"url": "https://www.rehouse.co.jp/buy/kodate/bkdetail/ABC123/"}
+        async def fail(u):
+            scraper.record_fetch_issue(u, "HTTP 503")
+        with patch.object(scraper, "fetch_html", fail):
+            await scraper.scrape_company_parser("三井のリハウス", url, {}, AsyncMock(return_value=[row, row]))
+        self.assertEqual(scraper.LIST_STATUS[url], "三井のリハウス（横須賀市）1件（一部未確認）")
+
+    async def test_fallback_reports_extraction_before_filtering_without_network(self):
+        url = "https://example.org/"
+        prop = {"url": url + "1", "title": "土地", "address": "三浦市"}
+        with patch.multiple(scraper, _anthropic_client=object(), fetch_with_fallback=AsyncMock(return_value="html"),
+                            find_listing_pages=lambda *args: [], extract_properties_from_page=lambda *args: [prop]):
+            new, _ = await scraper.scrape_company("会社", url, {prop["url"]: {}})
+        self.assertEqual(new, [])
+        self.assertEqual(scraper.LIST_STATUS[url], "会社（AI抽出1件）")
 
     async def test_no_results_ignores_related_cards(self):
         get = AsyncMock(return_value=self.empty + '<a href="/buy/kodate/bkdetail/ABC123/">他地域</a>')
