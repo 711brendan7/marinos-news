@@ -636,7 +636,8 @@ async def scrape_company_parser(company_name, homepage_url, existing, discover):
     # 同じ会社の複数地区を区別する。URLや任意の検索語は制御シートに出さない。
     label = company_name
     if company_name in ("三井のリハウス", "三井住友トラスト"):
-        area = parse_qs(urlsplit(homepage_url).query).get("keyword", [""])[0]
+        params = parse_qs(urlsplit(homepage_url).query)
+        area = (params.get("keyword") or params.get("keyWord") or [""])[0]
         if area in ("三浦市", "横須賀市"):
             label += f"（{area}）"
     LIST_STATUS[homepage_url] = label + "未確認"

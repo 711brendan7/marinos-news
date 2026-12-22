@@ -452,6 +452,10 @@ async def discover_smtrc(homepage_url, fetch):
             break
         soup = BeautifulSoup(html, "html.parser")
         cards = soup.find_all("div", class_="block_list")
+        # トラストのゼロ件表示は他のエラーと同じ枠。専用文言がある場合だけ確定する。
+        notice = soup.select_one("#main > .err > p.caption")
+        if not cards and notice and notice.get_text(strip=True) == "検索条件に一致する物件が存在しません。":
+            return out if out else ConfirmedEmpty()
         added = 0
         for card in cards:
             a = card.find("a", href=re.compile(r"/detail/CompareDetails\?propertyCode="))

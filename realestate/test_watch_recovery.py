@@ -77,6 +77,26 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rows, [])
         get.assert_awaited_once()
 
+    async def test_trust_keyword_and_explicit_empty_result(self):
+        url = "https://smtrc.jp/list/listViewLive/index?search=word&keyWord=三浦市"
+        page = '<div id="main"><div class="err"><p class="caption">検索条件に一致する物件が存在しません。</p></div></div>'
+        other = url.replace("三浦市", "横須賀市")
+        with patch.object(scraper, "fetch_html", AsyncMock(side_effect=[
+                page, page.replace("検索条件に一致する物件が存在しません。", "メンテナンス中")])):
+            await scraper.scrape_company("三井住友トラスト", url, {})
+            await scraper.scrape_company("三井住友トラスト", other, {})
+        self.assertEqual(scraper.LIST_STATUS[url], "三井住友トラスト（三浦市）該当なし")
+        self.assertEqual(scraper.LIST_STATUS[other], "三井住友トラスト（横須賀市）未確認")
+
+    async def test_trust_keeps_result_cards_and_ignores_unrelated_text(self):
+        url = "https://smtrc.jp/list/listViewLive/index?search=word&keyWord=横須賀市"
+        notice = '<div id="main"><div class="err"><p class="caption">検索条件に一致する物件が存在しません。</p></div></div>'
+        card = '<div class="block_list"><a href="/detail/CompareDetails?propertyCode=test">横須賀市</a></div>'
+        rows = await parsers.discover_smtrc(url, AsyncMock(return_value=notice + card))
+        self.assertEqual([r["address"] for r in rows], ["横須賀市"])
+        outside = await parsers.discover_smtrc(url, AsyncMock(return_value=notice.replace('id="main"', 'id="footer"')))
+        self.assertNotIsInstance(outside, parsers.ConfirmedEmpty)
+
     async def test_confirmed_zero_is_not_a_failure(self):
         with patch.object(scraper, 'fetch_html', AsyncMock(return_value=self.empty)):
             await scraper.scrape_company("三井のリハウス", self.url, {})
