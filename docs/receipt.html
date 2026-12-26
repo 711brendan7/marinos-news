@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="領収書スキャン">
@@ -16,11 +16,13 @@
     font-family: -apple-system, sans-serif;
     background: #f5f5f7;
     min-height: 100vh;
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    display: block;
   }
-  .container { width: 100%; max-width: 400px; padding: 24px 16px; text-align: center; }
+  /* Keep the form top-aligned: the iOS keyboard must not re-center the page. */
+  .container { width: 100%; max-width: 400px; margin: 0 auto; padding: 24px 16px; text-align: center; }
+  @supports (padding: env(safe-area-inset-bottom)) {
+    .container { padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+  }
   h1 { font-size: 22px; margin-bottom: 8px; color: #1c1c1e; }
   .subtitle { font-size: 14px; color: #8e8e93; margin-bottom: 32px; }
   .btn { display: block; width: 100%; padding: 18px; font-size: 17px; font-weight: 600;
@@ -30,13 +32,14 @@
   .btn:disabled { opacity: 0.4; }
   input[type="file"] { display: none; }
   #preview { margin-top: 20px; display: none; }
-  #preview img { width: 100%; max-height: 220px; object-fit: contain; border-radius: 10px; }
+  /* Reserve the photograph area while the image decodes, before amount entry. */
+  #preview img { display: block; width: 100%; height: 220px; object-fit: contain; border-radius: 10px; }
   #edit-box { margin-top: 14px; background: white; border-radius: 12px; overflow: hidden; display: none; }
   .field-row { display: flex; align-items: center; padding: 12px 16px; border-bottom: 1px solid #f0f0f0; }
   .field-row:last-child { border-bottom: none; }
   .field-label { font-size: 13px; color: #8e8e93; width: 50px; flex-shrink: 0; }
-  .field-input { flex: 1; border: none; font-size: 16px; outline: none; background: transparent; text-align: right; }
-  .field-select { flex: 1; border: none; font-size: 15px; outline: none; background: transparent; text-align: right; color: #1c1c1e; }
+  .field-input { flex: 1; min-width: 0; border: none; font-size: 16px; outline: none; background: transparent; text-align: right; scroll-margin-block: 16px; }
+  .field-select { flex: 1; min-width: 0; border: none; font-size: 16px; outline: none; background: transparent; text-align: right; color: #1c1c1e; }
   #folder-box { margin-bottom: 18px; background: white; border-radius: 12px; overflow: hidden; }
   #open-folder-btn { flex-shrink: 0; margin-left: 10px; padding: 6px 12px; font-size: 13px; font-weight: 600;
     color: #007aff; background: #eef4ff; border: none; border-radius: 8px; cursor: pointer; white-space: nowrap; }
@@ -44,9 +47,9 @@
   .batch-row { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid #f0f0f0; }
   .batch-row:last-child { border-bottom: none; }
   .batch-thumb { width: 44px; height: 44px; object-fit: cover; border-radius: 8px; flex-shrink: 0; background: #eee; }
-  .batch-date { border: none; font-size: 13px; outline: none; background: transparent; flex: 1; min-width: 0; }
-  .batch-amount { border: none; border-bottom: 1px solid #eee; font-size: 14px; outline: none; background: transparent;
-    width: 74px; flex-shrink: 0; text-align: right; }
+  .batch-date { border: none; font-size: 16px; outline: none; background: transparent; flex: 1; min-width: 0; }
+  .batch-amount { border: none; border-bottom: 1px solid #eee; font-size: 16px; outline: none; background: transparent;
+    width: 84px; flex-shrink: 0; text-align: right; scroll-margin-block: 16px; }
   .batch-state { font-size: 15px; width: 22px; text-align: center; flex-shrink: 0; }
   .batch-row { flex-wrap: wrap; }
   .batch-ocr { flex-basis: 100%; font-size: 11px; color: #8e8e93; }
@@ -121,7 +124,7 @@
     </div>
     <div class="field-row">
       <span class="field-label">金額</span>
-      <input type="number" id="input-amount" class="field-input" placeholder="手動入力" inputmode="numeric" oninput="markInputDirty(this)" onchange="markInputDirty(this);updatePreview()">
+      <input type="text" id="input-amount" class="field-input" placeholder="手動入力" inputmode="numeric" pattern="[0-9]*" enterkeyhint="done" autocomplete="off" oninput="markInputDirty(this)" onchange="markInputDirty(this);updatePreview()">
     </div>
   </div>
   <div id="ocr-note"></div>
@@ -302,6 +305,14 @@
   }
 
   // 保存名の元（日付_金額[_連番]_receipt.jpg）。サーバーが末尾に識別IDを付けて保存する
+  // Numeric text avoids iOS number-field reflow. Validate only when previewing/saving; never rewrite the focused value on each keystroke.
+  function normalizeReceiptAmount(value) {
+    const str = String(value ?? '').trim().replace(/[０-９]/g, c => String(c.charCodeAt(0) - 0xFF10)).replace(/，/g, ',');
+    if (str === '' || /^[0-9]+$/.test(str)) return str;
+    if (/^[0-9]{1,3}(?:,[0-9]{3})+$/.test(str)) return str.replace(/,/g, '');
+    return null;
+  }
+
   function buildBaseFilename(dateVal, amount, seq) {
     return dateVal.replace(/-/g, '') + (amount ? '_' + amount : '') + (seq ? '_' + pad(seq) : '') + '_receipt.jpg';
   }
@@ -313,8 +324,9 @@
       return;
     }
     const dateVal = document.getElementById('input-date').value;
-    const amount  = document.getElementById('input-amount').value;
+    const amount  = normalizeReceiptAmount(document.getElementById('input-amount').value);
     if (!dateVal) return;
+    if (amount === null) { preview.textContent = '金額は整数の数字で入力してください'; return; }
     preview.textContent = '📄 ' + buildBaseFilename(dateVal, amount) + '（保存時に識別IDが付きます）';
   }
 
@@ -992,7 +1004,7 @@
       row.innerHTML =
         '<img class="batch-thumb" src="' + URL.createObjectURL(file) + '">' +
         '<input type="date" class="batch-date" id="bdate-' + i + '" oninput="markInputDirty(this)" onchange="markInputDirty(this)">' +
-        '<input type="number" inputmode="numeric" class="batch-amount" id="bamount-' + i + '" placeholder="金額" oninput="markInputDirty(this)" onchange="markInputDirty(this)">' +
+        '<input type="text" inputmode="numeric" pattern="[0-9]*" enterkeyhint="done" autocomplete="off" class="batch-amount" id="bamount-' + i + '" placeholder="金額" oninput="markInputDirty(this)" onchange="markInputDirty(this)">' +
         '<span class="batch-state" id="bstate-' + i + '">📄</span>' +
         '<span class="batch-ocr" id="bocr-' + i + '"></span>';
       box.appendChild(row);
@@ -1240,11 +1252,13 @@
     // 押した時点の日付・金額を写しておく（処理中に別の写真へ選び直しても、新しい入力欄の値を古い行に使わない）
     const snap = items.map((it, i) => ({
       date: document.getElementById('bdate-' + i).value,
-      amount: document.getElementById('bamount-' + i).value
+      amount: normalizeReceiptAmount(document.getElementById('bamount-' + i).value)
     }));
     // 未送信の行の日付が空なら、今日などで埋めずに止める（何も送らない）
     const noDate = items.findIndex((it, i) => it.job.state !== 'saved' && !it.job.meta && !snap[i].date);
     if (noDate >= 0) { showStatus('error', (noDate + 1) + '行目の日付が未入力です。日付を入力してから保存してください（画像は送っていません）'); return; }
+    const badAmount = items.findIndex((it, i) => it.job.state !== 'saved' && !it.job.meta && snap[i].amount === null);
+    if (badAmount >= 0) { showStatus('error', (badAmount + 1) + '行目の金額は整数の数字で入力してください（画像は送っていません）'); return; }
     // 保存先は「まだ送っていない行」にだけ使う。送信済み（未確認）の行は最初の保存先のまま
     if (items.some(it => it.job.state !== 'saved' && !it.job.meta)) {
       if (folderId === '__create__') { showStatus('error', '保存先フォルダを選んでください'); return; }
@@ -1319,7 +1333,8 @@
     if (!job.meta) {
       const dateVal = document.getElementById('input-date').value;
       if (!dateVal) { showStatus('error', '日付を入力してください'); return; }
-      const amount   = document.getElementById('input-amount').value;
+      const amount   = normalizeReceiptAmount(document.getElementById('input-amount').value);
+      if (amount === null) { showStatus('error', '金額は整数の数字で入力してください（画像は送っていません）'); return; }
       const folderId = document.getElementById('input-folder').value;
       if (folderId === '__create__') { showStatus('error', '保存先フォルダを選んでください'); return; }
       job.snapshot = Object.freeze({
