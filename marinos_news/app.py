@@ -229,7 +229,7 @@ with st.sidebar:
     st.subheader("オプション")
     max_items = st.slider("最大取得件数（カテゴリごと）", min_value=5, max_value=50, step=5, key="opt_max_items")
     days = st.slider("過去N日以内", min_value=1, max_value=30, step=1, key="opt_days")
-    summary_enabled = st.checkbox("ChatGPTの事前要約を表示する", key="opt_summary")
+    summary_enabled = st.checkbox("起動時のニュースダイジェストを表示する", key="opt_summary")
     youtube_enabled = st.checkbox("YouTube動画も取得する", key="opt_youtube")
 
 
@@ -268,9 +268,45 @@ def load_daily_summary():
         except Exception:
             return None
 
+def render_current_digest(df):
+    """Free, deterministic headline selection; not an AI-generated summary."""
+    st.subheader("📰 今回のニュースダイジェスト")
+    st.caption("起動時・ニュース取得時の最新見出しから抽出。AI APIは利用しません。")
+    if df.empty:
+        st.caption("新しい記事が見つかりませんでした。")
+        return
+    seen = set()
+    chosen = []
+    counts = {}
+    for _, row in df.iterrows():
+        title = str(row.get("タイトル", "")).strip()
+        url = str(row.get("URL", "")).strip()
+        categories = row.get("カテゴリー", [])
+        category = categories[0] if isinstance(categories, list) and categories else "その他"
+        key = "".join(title.split())
+        if not title or key in seen or counts.get(category, 0) >= 3:
+            continue
+        seen.add(key)
+        counts[category] = counts.get(category, 0) + 1
+        chosen.append((category, title, str(row.get("配信元", "")), url))
+        if len(chosen) == 10:
+            break
+    for category, title, source, url in chosen:
+        st.caption(category + ("・" + source if source else ""))
+        st.write(title)
+        if urlsplit(url).scheme in ("http", "https") and urlsplit(url).hostname:
+            st.link_button("記事を開く", url)
+    with st.expander("契約済みChatGPTで詳しく要約する"):
+        st.caption("下の指示をコピーしてChatGPTで送信してください。追加の従量課金APIは使いません。")
+        prompt = ("次の公開ニュースの見出しをテーマ別に3〜5文でまとめ、確認できないことは推測しないでください。"
+                  "必要ならリンクを確認し、重要な記事のURLを添えてください。\\n\\n" +
+                  "\\n".join(f"{category}：{title}（{source}） {url}" for category,title,source,url in chosen))
+        st.code(prompt, language=None)
+        st.link_button("ChatGPTを開く", "https://chatgpt.com/")
+
 def render_daily_summary(selected):
     digest = load_daily_summary()
-    st.subheader("🤖 ChatGPTのニュース要約")
+    st.subheader("🤖 前回までのChatGPT確認済み要約")
     if not digest:
         st.caption("要約がまだありません。記事一覧は通常どおり利用できます。")
         return
@@ -521,7 +557,9 @@ with tab_news:
 
     if "df_news" in st.session_state:
         if summary_enabled:
-            render_daily_summary(selected)
+            render_current_digest(st.session_state.df_news)
+            with st.expander("ChatGPTで確認済みの参考要約", expanded=False):
+                render_daily_summary(selected)
 
         if st.session_state.df_news.empty:
             st.warning("ニュースが見つかりませんでした。")
