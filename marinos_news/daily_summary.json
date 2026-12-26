@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-26T13:00:00+09:00",
+  "items": [
+    {
+      "category": "横浜F・マリノス",
+      "summary": "クラブは2027年1月22日から29日まで宮崎で冬季キャンプを実施すると発表。23日から28日は原則として一般公開予定です。",
+      "source": "横浜F・マリノス公式",
+      "url": "https://www.f-marinos.com/news/team/11038",
+      "published": "2026-12-25"
+    },
+    {
+      "category": "横浜F・マリノス",
+      "summary": "クラブが今後のチーム日程を発表しました。1月11日は非公開練習で、会員向けの見学イベントが抽選制で予定されています。",
+      "source": "横浜F・マリノス公式",
+      "url": "https://www.f-marinos.com/news/team/11037",
+      "published": "2026-12-25"
+    },
+    {
+      "category": "Jリーグ移籍",
+      "summary": "京都サンガF.C.は12月23日、水戸ホーリーホックからDF真瀬拓海が完全移籍で加入すると公表しました。",
+      "source": "Jリーグ公式",
+      "url": "https://www.jleague.jp/news/article/35678/",
+      "published": "2026-12-23"
+    }
+  ]
+}
