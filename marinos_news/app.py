@@ -1,6 +1,8 @@
 import json
 import os
-import anthropic
+import requests
+from datetime import datetime, timezone
+from urllib.parse import urlsplit
 import streamlit as st
 import streamlit.components.v1 as components
 import pandas as pd
@@ -227,37 +229,64 @@ with st.sidebar:
     st.subheader("オプション")
     max_items = st.slider("最大取得件数（カテゴリごと）", min_value=5, max_value=50, step=5, key="opt_max_items")
     days = st.slider("過去N日以内", min_value=1, max_value=30, step=1, key="opt_days")
-    summary_enabled = st.checkbox("AI要約を表示する", key="opt_summary")
+    summary_enabled = st.checkbox("ChatGPTの事前要約を表示する", key="opt_summary")
     youtube_enabled = st.checkbox("YouTube動画も取得する", key="opt_youtube")
 
 
-def generate_overall_summary(df: pd.DataFrame) -> str:
+# The digest is generated outside this app with the owner's existing ChatGPT access.
+# This app never calls a metered generative AI API.
+DAILY_SUMMARY_URL = "https://raw.githubusercontent.com/711brendan7/marinos-news/main/marinos_news/daily_summary.json"
+
+@st.cache_data(ttl=600, show_spinner=False)
+def load_daily_summary():
+    def validated(data):
+        if not isinstance(data, dict) or data.get("schema_version") != 1:
+            raise ValueError("Invalid digest")
+        generated = datetime.fromisoformat(data["generated_at"])
+        if generated.tzinfo is None:
+            raise ValueError("Missing timezone")
+        rows = data.get("items")
+        if not isinstance(rows, list) or len(rows) > 30:
+            raise ValueError("Invalid items")
+        for row in rows:
+            if not isinstance(row, dict) or not all(isinstance(row.get(k), str) and row[k].strip() for k in ("category", "summary", "source", "url", "published")):
+                raise ValueError("Invalid item")
+            u = urlsplit(row["url"])
+            if u.scheme != "https" or not u.hostname or len(row["summary"]) > 1000:
+                raise ValueError("Invalid digest link")
+        return data
     try:
-        api_key = st.secrets.get("ANTHROPIC_API_KEY", "")
-    except FileNotFoundError:
-        api_key = ""
-    if not api_key:
-        return ""
-    titles = df["タイトル"].tolist()[:40]
-    titles_text = "\n".join(f"・{t}" for t in titles)
-    cats = sorted(set(
-        c for row_cats in df.get("カテゴリー", pd.Series(dtype=object)).tolist()
-        for c in (row_cats if isinstance(row_cats, list) else [])
-    ))
-    topic = "、".join(cats) if cats else "ニュース"
-    client = anthropic.Anthropic(api_key=api_key)
-    message = client.messages.create(
-        model="claude-haiku-4-5-20251001",
-        max_tokens=400,
-        messages=[{
-            "role": "user",
-            "content": (
-                f"以下の「{topic}」に関するニュース見出し一覧を3〜5文で日本語で要約してください。"
-                "トレンドや注目の話題を中心に簡潔にまとめてください。\n\n" + titles_text
-            ),
-        }],
-    )
-    return message.content[0].text
+        response = requests.get(DAILY_SUMMARY_URL, timeout=5)
+        response.raise_for_status()
+        if len(response.content) > 100000:
+            raise ValueError("Oversized digest")
+        return validated(response.json())
+    except Exception:
+        try:
+            with open(os.path.join(os.path.dirname(__file__), "daily_summary.json"), encoding="utf-8") as f:
+                return validated(json.load(f))
+        except Exception:
+            return None
+
+def render_daily_summary(selected):
+    digest = load_daily_summary()
+    st.subheader("🤖 ChatGPTのニュース要約")
+    if not digest:
+        st.caption("要約がまだありません。記事一覧は通常どおり利用できます。")
+        return
+    generated = datetime.fromisoformat(digest["generated_at"])
+    age = datetime.now(timezone.utc) - generated
+    st.caption("更新： " + generated.strftime("%Y/%m/%d %H:%M %Z") + "（追加の従量課金AI APIなし）")
+    if age.total_seconds() > 36 * 3600:
+        st.warning("前回の要約を表示しています。新しいニュースの一覧は下から確認できます。")
+    items = [row for row in digest["items"] if row["category"] in selected]
+    if not items:
+        st.caption("選択カテゴリーの確認済み要約はまだありません。")
+        return
+    for row in items:
+        st.caption(row["category"] + "・" + row["source"] + "・" + row["published"])
+        st.write(row["summary"])
+        st.link_button("元の記事を開く", row["url"], use_container_width=False)
 
 
 def render_articles(df: pd.DataFrame):
@@ -464,12 +493,6 @@ with tab_news:
             df_news = df_news.reset_index(drop=True)
         st.session_state.df_news = df_news
 
-        if summary_enabled:
-            with st.spinner("全体要約を生成中..."):
-                st.session_state.overall_summary = generate_overall_summary(st.session_state.df_news)
-        else:
-            st.session_state.overall_summary = ""
-
         df_yt = pd.DataFrame()
         if youtube_enabled:
             try:
@@ -497,19 +520,8 @@ with tab_news:
         st.session_state.df_yt = df_yt
 
     if "df_news" in st.session_state:
-        if st.session_state.get("overall_summary"):
-            st.markdown(
-                f'<div style="'
-                f'background:rgba(28,131,225,0.1);'
-                f'border-left:4px solid #1C83E1;'
-                f'padding:10px 14px;'
-                f'border-radius:4px;'
-                f'font-size:0.85em;'
-                f'line-height:1.5;'
-                f'margin-bottom:1rem;'
-                f'">{st.session_state.overall_summary}</div>',
-                unsafe_allow_html=True,
-            )
+        if summary_enabled:
+            render_daily_summary(selected)
 
         if st.session_state.df_news.empty:
             st.warning("ニュースが見つかりませんでした。")
@@ -591,8 +603,7 @@ Google ニュース・Yahoo! ニュース・スポニチ・日刊スポーツ・
 
     st.markdown("### 🤖 AI要約")
     st.markdown("""
-ニュース取得時に、Claude AI が見出し一覧を自動で3〜5文に要約します。
-記事リストの上部に青いボックスで表示されます。
+毎日、ChatGPTで事前作成したニュース要約を記事一覧の上部に表示します。\nこのアプリから従量課金のAI APIを呼び出すことはありません。\n更新日時と参照記事を表示し、要約がなくても通常のニュース一覧は利用できます。
     """)
 
     st.markdown("### ➕ カテゴリーを追加・削除する")
